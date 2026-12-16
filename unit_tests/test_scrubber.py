@@ -54,13 +54,13 @@ class TestKnownValueScrubbing:
             {
                 "type": "jwt",
                 "api_url": "https://api.example.com/v1/auth/",
-                "api_token": "6ddb868b-8587-4abb-9a5c-ae0000000000",
-                "api_secret": "a259c6ece3506e98c6be7bd8e4d13fba00000000",
+                "api_token": "00000000-0000-4000-8000-000000000001",
+                "api_secret": "fakefakefakefakefakefakefakefakefakefake",
             }
         )
         # token and secret redacted; type/url keys don't match sensitive names
-        assert REDACTED in scrub_text("got 6ddb868b-8587-4abb-9a5c-ae0000000000")
-        assert REDACTED in scrub_text("got a259c6ece3506e98c6be7bd8e4d13fba00000000")
+        assert REDACTED in scrub_text("got 00000000-0000-4000-8000-000000000001")
+        assert REDACTED in scrub_text("got fakefakefakefakefakefakefakefakefakefake")
         assert scrub_text("type jwt") == "type jwt"
 
     def test_input_not_mutated(self):
@@ -94,11 +94,11 @@ class TestKnownValueScrubbing:
 class TestEnvDerivedScrubbing:
     def test_env_api_key_value_scrubbed(self, monkeypatch):
         """The Dec 2025 reproduction: env var value echoed into a tool result."""
-        monkeypatch.setenv("MY_SERVICE_API_KEY", "d82692081b4f497ecdc9ab28c1951f72")
+        monkeypatch.setenv("MY_SERVICE_API_KEY", "deadbeefdeadbeefdeadbeefdeadbeef")
         scrubber.reset_cache()
         tool_result = {
             "tool_call_id": "toolu_01",
-            "content": "d82692081b4f497ecdc9ab28c1951f72",
+            "content": "deadbeefdeadbeefdeadbeefdeadbeef",
             "is_error": False,
         }
         assert scrub_obj(tool_result)["content"] == REDACTED
@@ -145,8 +145,8 @@ class TestPatternScrubbing:
 
     def test_dd_headers(self):
         out = scrub_text(
-            "curl -H 'DD-API-KEY: d82692081b4f497ecdc9ab28c1951f72' "
-            "-H 'DD-APPLICATION-KEY: d79a312905bbf9c1ab5f2b90b30aa36efb78371e'"
+            "curl -H 'DD-API-KEY: deadbeefdeadbeefdeadbeefdeadbeef' "
+            "-H 'DD-APPLICATION-KEY: cafebabecafebabecafebabecafebabecafebabe'"
         )
         assert "d8269208" not in out
         assert "d79a3129" not in out
@@ -157,18 +157,18 @@ class TestPatternScrubbing:
         assert scrub_text(pem) == REDACTED
 
     def test_git_sha_survives(self):
-        sha = "49c109608ef00680ab0c6532029fe6c680b45533"
+        sha = "feedfacefeedfacefeedfacefeedfacefeedface"
         assert scrub_text(f"commit {sha}") == f"commit {sha}"
 
     def test_uuid_survives(self):
-        u = "73e7d23c-371e-4555-afce-a36a994f292e"
+        u = "00000000-0000-4000-8000-000000000002"
         assert scrub_text(f"run {u}") == f"run {u}"
 
 
 class TestFieldNameScrubbing:
     def test_sensitive_field_masked_first8(self):
-        obj = {"jwt_secret": "a259c6ece3506e98c6be7bd8e4d13fba"}
-        assert scrub_obj(obj)["jwt_secret"] == "a259c6ec..."
+        obj = {"jwt_secret": "0badc0de0badc0de0badc0de0badc0de"}
+        assert scrub_obj(obj)["jwt_secret"] == "0badc0de..."
 
     def test_short_sensitive_field_fully_masked(self):
         assert scrub_obj({"password": "hunter2"})["password"] == "***"
