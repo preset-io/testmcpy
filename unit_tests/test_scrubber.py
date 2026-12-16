@@ -55,12 +55,12 @@ class TestKnownValueScrubbing:
                 "type": "jwt",
                 "api_url": "https://api.example.com/v1/auth/",
                 "api_token": "REDACTED",
-                "api_secret": "REDACTED00000000",
+                "api_secret": "fakefakefakefakefakefakefakefakefakefake",
             }
         )
         # token and secret redacted; type/url keys don't match sensitive names
         assert REDACTED in scrub_text("got REDACTED")
-        assert REDACTED in scrub_text("got REDACTED00000000")
+        assert REDACTED in scrub_text("got fakefakefakefakefakefakefakefakefakefake")
         assert scrub_text("type jwt") == "type jwt"
 
     def test_input_not_mutated(self):
@@ -168,7 +168,7 @@ class TestPatternScrubbing:
 class TestFieldNameScrubbing:
     def test_sensitive_field_masked_first8(self):
         obj = {"jwt_secret": "REDACTED"}
-        assert scrub_obj(obj)["jwt_secret"] == "a259c6ec..."
+        assert scrub_obj(obj)["jwt_secret"] == "0badc0de..."
 
     def test_short_sensitive_field_fully_masked(self):
         assert scrub_obj({"password": "hunter2"})["password"] == "***"
