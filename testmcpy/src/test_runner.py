@@ -11,6 +11,12 @@ from typing import Any
 
 from ..evals.base_evaluators import BaseEvaluator, create_evaluator
 from ..evals.evaluator_packs import resolve_evaluators
+from ..evals.tool_contract import (
+    ToolCallSpec,
+    connection_outcome,
+    parse_tool_call_test,
+    run_tool_contract,
+)
 from ..llm_profiles import (
     LLMProfileConfigError,
     LLMProfileNotFoundError,
@@ -139,10 +145,24 @@ class TestCase:
     exclude_tools: list[str] | None = None  # Hide these tools from the LLM
     setup: list[dict[str, Any]] | None = None  # MCP tool calls to run before test
     teardown: list[dict[str, Any]] | None = None  # MCP tool calls to run after test
+    # Deterministic direct tool contract (no LLM). See testmcpy.evals.tool_contract.
+    tool_call: ToolCallSpec | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "TestCase":
         """Create TestCase from dictionary."""
+        if "tool_call" in data:
+            spec = parse_tool_call_test(data)
+            return cls(
+                name=data["name"],
+                prompt="",
+                evaluators=[],
+                metadata=data.get("metadata", {}),
+                timeout=spec.timeout,
+                auth=data.get("auth"),
+                category=data.get("category"),
+                tool_call=spec,
+            )
         # Parse steps if present
         steps = None
         if "steps" in data:
@@ -192,6 +212,16 @@ class TestCase:
     def is_auth_only(self) -> bool:
         """Check if this is an auth-only test (no LLM call)."""
         return self.auth_only and self.auth is not None
+
+    @property
+    def is_tool_call(self) -> bool:
+        """Check if this is a deterministic direct tool-contract test (no LLM)."""
+        return self.tool_call is not None
+
+    @property
+    def requires_llm(self) -> bool:
+        """Whether running this test needs an LLM provider at all."""
+        return not (self.is_auth_only or self.is_tool_call)
 
 
 @dataclass
@@ -244,6 +274,10 @@ class TestResult:
     auth_error_message: str | None = None
     auth_flow_steps: list[str] = field(default_factory=list)
     logs: list[str] = field(default_factory=list)  # Provider execution logs
+    # Tool-contract tests only: PASS / FAIL / BLOCKED / ERROR (``passed`` is
+    # True only for PASS) and the machine-readable contract result.
+    status: str | None = None
+    contract: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary, scrubbing credentials.
@@ -482,6 +516,9 @@ class TestRunner:
 
     async def run_test(self, test_case: TestCase) -> TestResult:
         """Run a single test case."""
+        if test_case.is_tool_call:
+            # Deterministic path: never touches (or initializes) the LLM.
+            return await self.run_tool_call_test(test_case)
         start_time = time.time()
 
         # Track auth metadata
@@ -871,6 +908,89 @@ class TestRunner:
                     await test_mcp_client.close()
                 except Exception:
                     pass  # Ignore cleanup errors
+
+    async def _ensure_mcp_client(self) -> MCPClient:
+        """MCP client for tests that need no LLM; never creates a provider."""
+        if not self.mcp_client:
+            client = MCPClient(self.mcp_url)
+            await client.initialize()
+            self.mcp_client = client
+        return self.mcp_client
+
+    async def run_tool_call_test(self, test_case: TestCase) -> TestResult:
+        """Run a deterministic direct tool-contract test (zero LLM calls).
+
+        Calls exactly one advertised tool with the declared arguments and
+        evaluates the declarative ``expect`` assertions. Classifies the
+        outcome as PASS / FAIL / BLOCKED / ERROR (see
+        :mod:`testmcpy.evals.tool_contract`). Never initializes the LLM.
+        """
+        spec = test_case.tool_call
+        assert spec is not None
+        start = time.monotonic()
+        owned_client: MCPClient | None = None
+        if not self.quiet_test_announcement:
+            self._log(f"  Direct tool call: {spec.describe()}")
+        try:
+            try:
+                if test_case.auth:
+                    owned_client = MCPClient(self.mcp_url, auth=test_case.auth)
+                    await asyncio.wait_for(owned_client.initialize(), timeout=spec.timeout)
+                    client = owned_client
+                else:
+                    client = await asyncio.wait_for(self._ensure_mcp_client(), timeout=spec.timeout)
+            except (asyncio.TimeoutError, TimeoutError):
+                outcome = connection_outcome(
+                    spec,
+                    TimeoutError(f"connect timed out after {spec.timeout:g}s"),
+                    int((time.monotonic() - start) * 1000),
+                )
+            except Exception as exc:  # noqa: BLE001 - classified into BLOCKED/ERROR
+                outcome = connection_outcome(spec, exc, int((time.monotonic() - start) * 1000))
+            else:
+                outcome = await run_tool_contract(client, spec)
+        finally:
+            if owned_client is not None:
+                try:
+                    await owned_client.close()
+                except Exception:
+                    pass
+
+        for check in outcome.checks:
+            self._log(f"  [{check.status}] {check.id}: {check.message}")
+        evaluations = [check.to_evaluation() for check in outcome.checks]
+        score = sum(e["score"] for e in evaluations) / len(evaluations) if evaluations else 0.0
+        status = outcome.status
+        tool_calls: list[dict[str, Any]] = []
+        tool_results: list[dict[str, Any]] = []
+        if outcome.tool_calls_made:
+            tool_calls.append({"name": spec.tool, "arguments": spec.arguments})
+            tool_results.append(
+                {
+                    "tool_call_id": "tool_contract",
+                    "tool_name": spec.tool,
+                    "content": outcome.stored_result,
+                    "is_error": outcome.tool_error is not None,
+                    "error_message": outcome.tool_error,
+                }
+            )
+        return TestResult(
+            test_name=test_case.name,
+            passed=status == "PASS",
+            score=score,
+            duration=time.monotonic() - start,
+            reason=outcome.reason,
+            prompt="",
+            tool_calls=tool_calls,
+            tool_results=tool_results,
+            response="",
+            evaluations=evaluations,
+            cost=0.0,
+            token_usage={"prompt": 0, "completion": 0, "total": 0},
+            error=outcome.reason if status in ("ERROR", "BLOCKED") else None,
+            status=status,
+            contract=outcome.to_dict(),
+        )
 
     async def run_auth_only_test(self, test_case: TestCase) -> TestResult:
         """Run an auth-only test that skips the LLM call.
@@ -1420,7 +1540,8 @@ class TestRunner:
         results = []
 
         try:
-            await self.initialize()
+            if any(tc.requires_llm for tc in test_cases):
+                await self.initialize()
 
             for i, test_case in enumerate(test_cases):
                 # Try the test with retry logic for rate limit failures
@@ -1435,6 +1556,8 @@ class TestRunner:
                 # Add minimum delay between tests to prevent rate limiting bursts
                 # Skip delay for CLI providers (they use subscription, not API rate limits)
                 if i < len(test_cases) - 1:  # Don't wait after the last test
+                    if not test_case.requires_llm and not test_cases[i + 1].requires_llm:
+                        continue  # no model involved, no rate limit to respect
                     if self.provider in (
                         "claude-sdk",
                         "claude-cli",
@@ -1485,6 +1608,11 @@ class TestRunner:
         if self.provider in cli_providers:
             per_call_timeout = max(per_call_timeout, 120.0)
         wall_clock_timeout = per_call_timeout + self.WALL_CLOCK_SLACK_SECONDS
+
+        if test_case.is_tool_call:
+            # Bounded by its own budget; never retried (a retry would hide a
+            # flaky server and make the call count unpredictable).
+            return await self.run_tool_call_test(test_case)
 
         async def _dispatch() -> TestResult:
             if test_case.is_auth_only:
