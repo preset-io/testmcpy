@@ -219,6 +219,11 @@ class TestCase:
         return self.tool_call is not None
 
     @property
+    def tool_call_description(self) -> str:
+        """``tool(args)`` for display; empty for non-tool-call tests."""
+        return self.tool_call.describe() if self.tool_call else ""
+
+    @property
     def requires_llm(self) -> bool:
         """Whether running this test needs an LLM provider at all."""
         return not (self.is_auth_only or self.is_tool_call)

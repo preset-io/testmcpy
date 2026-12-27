@@ -438,11 +438,11 @@ async def _run_test_command(handle: RunHandle, data: dict, config) -> None:
         # of them runs with no provider configured at all. (Auth-only tests
         # still go through run_test here, which initializes the provider.)
         needs_llm = any(not tc.is_tool_call for tc in test_cases)
-        if needs_llm and (not effective_provider or not effective_model):
-            raise ValueError("Model and provider must be configured")
         if not needs_llm:
             # Recorded on the run row; make it obvious no model was used.
             effective_provider, effective_model = "none", "none"
+        elif not effective_provider or not effective_model:
+            raise ValueError("Model and provider must be configured")
 
         _emit_log(handle, f"📋 Found {len(test_cases)} test(s) to run")
         if needs_llm:
@@ -586,7 +586,7 @@ async def _run_test_command(handle: RunHandle, data: dict, config) -> None:
             _emit_log(handle, f"\n{'=' * 50}")
             _emit_log(handle, f"🧪 Running test {i + 1}/{len(test_cases)}: {tc.name}")
             if tc.is_tool_call:
-                _emit_log(handle, f"🔧 Direct tool call (no LLM): {tc.tool_call.describe()}")
+                _emit_log(handle, f"🔧 Direct tool call (no LLM): {tc.tool_call_description}")
             else:
                 _emit_log(handle, f"📝 Prompt: {tc.prompt}")
             _emit_log(handle, f"⏱️ Timeout: {tc.timeout}s")

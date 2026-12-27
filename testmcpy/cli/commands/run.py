@@ -667,7 +667,7 @@ def run(
                 if test.is_tool_call:
                     console.print(
                         f"{i}. {test.name}: [dim]direct tool call "
-                        f"{escape(test.tool_call.describe())} (no LLM)[/dim]"
+                        f"{escape(test.tool_call_description)} (no LLM)[/dim]"
                     )
                 elif test.is_auth_only:
                     auth_type = test.auth.get("type", "unknown") if test.auth else "unknown"
@@ -732,7 +732,7 @@ def run(
             if test_case.is_tool_call:
                 console.print(
                     f"  [dim]Direct tool call (no LLM): "
-                    f"{escape(test_case.tool_call.describe())}[/dim]"
+                    f"{escape(test_case.tool_call_description)}[/dim]"
                 )
             elif test_case.is_auth_only:
                 auth_type = test_case.auth.get("type", "unknown") if test_case.auth else "unknown"

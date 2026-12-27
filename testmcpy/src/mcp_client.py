@@ -402,8 +402,8 @@ def _tool_error_text(result: dict[str, Any]) -> str | None:
     content = result.get("content")
     if not isinstance(content, list):
         return None
-    texts = [
-        block.get("text")
+    texts: list[str] = [
+        block["text"]
         for block in content
         if isinstance(block, dict) and isinstance(block.get("text"), str)
     ]
