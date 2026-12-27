@@ -1547,7 +1547,15 @@ class MCPClient:
                 error_kind="timeout",
             )
         except ToolError as e:
-            # The server answered and the tool reported isError=true.
+            # The server answered and the tool reported isError=true. Keep the
+            # pre-existing "401 means refresh the token and retry" behaviour.
+            error_str = str(e)
+            if (
+                ("401" in error_str or "Unauthorized" in error_str)
+                and self._token_manager
+                and allow_refresh
+            ):
+                raise _TokenRefreshRequired from e
             return MCPToolResult(
                 tool_call_id=tool_call.id or "unknown",
                 tool_name=tool_call.name,
