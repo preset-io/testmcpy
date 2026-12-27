@@ -444,10 +444,13 @@ export default function ToolContractEditor({
         </button>
       </div>
       {suite.single && (
-        <p className="text-xs text-text-tertiary flex items-center gap-1" data-testid="single-doc-note">
-          <Info size={12} /> Single-test file: the test lives at the top level (no <code>tests:</code> list) and is
-          edited in place. To add more tests, convert it to a <code>tests:</code> list in the YAML view.
-        </p>
+        <div className="text-xs text-text-tertiary flex items-start gap-1.5" data-testid="single-doc-note">
+          <Info size={12} className="flex-shrink-0 mt-0.5" />
+          <span>
+            Single-test file: the test lives at the top level (no <code>tests:</code> list) and is edited in place.
+            To add more tests, convert it to a <code>tests:</code> list in the YAML view.
+          </span>
+        </div>
       )}
 
       {entries.length === 0 && (
