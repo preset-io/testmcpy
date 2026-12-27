@@ -408,8 +408,6 @@ async def _run_test_command(handle: RunHandle, data: dict, config) -> None:
                 fallback_model=config.default_model,
             )
         )
-        if not effective_provider or not effective_model:
-            raise ValueError("Model and provider must be configured")
         effective_provider_config: dict[str, Any] = {
             **profile_provider_config,
             **(suite_provider_config or {}),
@@ -436,8 +434,21 @@ async def _run_test_command(handle: RunHandle, data: dict, config) -> None:
                 _emit_run_error(handle, data, f"Test '{test_name}' not found")
                 return
 
+        # Direct tool-contract tests never touch a model, so a suite made only
+        # of them runs with no provider configured at all. (Auth-only tests
+        # still go through run_test here, which initializes the provider.)
+        needs_llm = any(not tc.is_tool_call for tc in test_cases)
+        if needs_llm and (not effective_provider or not effective_model):
+            raise ValueError("Model and provider must be configured")
+        if not needs_llm:
+            # Recorded on the run row; make it obvious no model was used.
+            effective_provider, effective_model = "none", "none"
+
         _emit_log(handle, f"📋 Found {len(test_cases)} test(s) to run")
-        _emit_log(handle, f"🤖 Provider: {effective_provider}, Model: {effective_model}")
+        if needs_llm:
+            _emit_log(handle, f"🤖 Provider: {effective_provider}, Model: {effective_model}")
+        else:
+            _emit_log(handle, "🤖 No model: deterministic tests only")
         if suite_provider:
             _emit_log(handle, f"📝 Suite-level provider override: {suite_provider}")
 
@@ -533,9 +544,10 @@ async def _run_test_command(handle: RunHandle, data: dict, config) -> None:
             quiet_test_announcement=True,
         )
 
-        _emit_log(handle, "⚙️ Initializing test runner...")
-        await runner.initialize()
-        _emit_log(handle, "✅ Test runner ready")
+        if needs_llm:
+            _emit_log(handle, "⚙️ Initializing test runner...")
+            await runner.initialize()
+            _emit_log(handle, "✅ Test runner ready")
 
         # For single-file runs, reuse the registry's run_id so the live
         # "Reattached to run …" banner and the /reports entry show the same
@@ -573,7 +585,10 @@ async def _run_test_command(handle: RunHandle, data: dict, config) -> None:
 
             _emit_log(handle, f"\n{'=' * 50}")
             _emit_log(handle, f"🧪 Running test {i + 1}/{len(test_cases)}: {tc.name}")
-            _emit_log(handle, f"📝 Prompt: {tc.prompt}")
+            if tc.is_tool_call:
+                _emit_log(handle, f"🔧 Direct tool call (no LLM): {tc.tool_call.describe()}")
+            else:
+                _emit_log(handle, f"📝 Prompt: {tc.prompt}")
             _emit_log(handle, f"⏱️ Timeout: {tc.timeout}s")
 
             start_time = time.time()
@@ -587,6 +602,10 @@ async def _run_test_command(handle: RunHandle, data: dict, config) -> None:
 
             # Send test result
             status = "✅ PASSED" if result.passed else "❌ FAILED"
+            if result.status == "BLOCKED":
+                status = "⛔ BLOCKED"
+            elif result.status == "ERROR":
+                status = "⚠️ ERROR"
             _emit_log(handle, f"{status} in {elapsed:.2f}s")
 
             if result.tool_calls:
