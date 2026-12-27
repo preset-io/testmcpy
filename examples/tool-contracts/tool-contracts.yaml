@@ -1,0 +1,45 @@
+# Direct MCP tool-contract evals: no model, one tool call per test.
+#
+# Try it against the bundled fake server:
+#   python examples/tool-contracts/fake_server.py
+#   testmcpy run examples/tool-contracts/tool-contracts.yaml \
+#       --mcp-url http://127.0.0.1:8765/mcp
+#
+# Exit code is the worst status: 0 PASS, 1 FAIL, 2 ERROR, 3 BLOCKED.
+version: "1.0"
+name: Tool contract examples
+
+tests:
+  # structuredContent payload; every expectation holds -> PASS
+  - name: server_info_contract
+    tool_call:
+      tool: get_server_info
+      arguments: {}
+      timeout: 15
+    expect:
+      - path: server_summary
+        type: object
+      - path: feature_flags
+        type: object
+      - path: generated_at
+        type: string
+      - path: status
+        exists: true
+
+  # Same contract against a tool that only returns JSON text -> PASS
+  - name: server_info_text_contract
+    tool_call:
+      tool: get_server_info_text
+    expect:
+      - path: server_summary.name
+        equals: fake-contract-server
+      - path: feature_flags.search
+        type: boolean
+
+  # The server denies the caller -> BLOCKED (not FAIL)
+  - name: restricted_report_is_blocked
+    tool_call:
+      tool: get_restricted_report
+    expect:
+      - path: rows
+        type: array

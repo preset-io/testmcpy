@@ -409,6 +409,8 @@ def run(
     #   - trigger a local MCP OAuth flow that the assistant provider never needs.
     suite_peek_provider: str | None = None
     suite_peek_model: str | None = None
+    # True when every test in the file is a direct tool-contract test.
+    suite_peek_tool_call_only = False
     if test_path.is_file():
         try:
             with open(test_path) as _f:
@@ -419,6 +421,12 @@ def run(
             if isinstance(_peek_data, dict):
                 suite_peek_provider = _peek_data.get("provider")
                 suite_peek_model = _peek_data.get("model")
+                _peek_tests = _peek_data.get("tests", [_peek_data])
+                suite_peek_tool_call_only = (
+                    isinstance(_peek_tests, list)
+                    and bool(_peek_tests)
+                    and all(isinstance(t, dict) and "tool_call" in t for t in _peek_tests)
+                )
         except (OSError, json.JSONDecodeError, yaml.YAMLError):
             # Best-effort — fall back to CLI defaults if the file is
             # malformed; the real YAML load below will surface the error.
@@ -468,6 +476,11 @@ def run(
 
             mcp_client = MCPClient(effective_mcp_url, auth=inline_auth)
             await mcp_client.initialize()
+        elif suite_peek_tool_call_only and mcp_url and not profile:
+            # A contract suite with an explicit --mcp-url must hit exactly that
+            # server: never borrow the default profile's client (which may
+            # point somewhere else). The runner connects to the URL itself.
+            pass
         else:
             effective_profile = profile
             if not effective_profile:
@@ -651,7 +664,12 @@ def run(
                     "(no results to evaluate); exit code is 0[/yellow]"
                 )
             for i, test in enumerate(test_cases, 1):
-                if test.is_auth_only:
+                if test.is_tool_call:
+                    console.print(
+                        f"{i}. {test.name}: [dim]direct tool call "
+                        f"{escape(test.tool_call.describe())} (no LLM)[/dim]"
+                    )
+                elif test.is_auth_only:
                     auth_type = test.auth.get("type", "unknown") if test.auth else "unknown"
                     console.print(f"{i}. {test.name}: [dim]auth-only ({auth_type} flow)[/dim]")
                 else:
@@ -701,9 +719,9 @@ def run(
             except OSError as e:
                 console.print(f"[dim]Note: Could not write checkpoint: {e}[/dim]")
 
-        # Only initialize LLM provider if there are non-auth-only tests
-        has_non_auth_only = any(not tc.is_auth_only for tc in test_cases)
-        if has_non_auth_only:
+        # Only initialize the LLM provider if some test actually needs one
+        # (auth-only and direct tool-contract tests never do).
+        if any(tc.requires_llm for tc in test_cases):
             await runner.initialize()
 
         for i, test_case in enumerate(test_cases, 1):
@@ -711,7 +729,12 @@ def run(
             console.print(
                 f"\n[cyan]Running test {i}/{len(test_cases)}:[/cyan] [bold]{test_case.name}[/bold]"
             )
-            if test_case.is_auth_only:
+            if test_case.is_tool_call:
+                console.print(
+                    f"  [dim]Direct tool call (no LLM): "
+                    f"{escape(test_case.tool_call.describe())}[/dim]"
+                )
+            elif test_case.is_auth_only:
                 auth_type = test_case.auth.get("type", "unknown") if test_case.auth else "unknown"
                 console.print(f"  [dim]Auth-only: {auth_type} flow[/dim]")
             else:
@@ -757,6 +780,13 @@ def run(
                 console.print(
                     f"  [green]PASSED[/green] (score: {result.score:.2f}, time: {result.duration:.2f}s)"
                 )
+            elif result.status in ("BLOCKED", "ERROR"):
+                color = "yellow" if result.status == "BLOCKED" else "red"
+                console.print(
+                    f"  [{color}]{result.status}[/{color}] (time: {result.duration:.2f}s)"
+                )
+                if result.reason:
+                    console.print(f"  [dim]Reason: {escape(result.reason)}[/dim]")
             else:
                 console.print(
                     f"  [red]FAILED[/red] (score: {result.score:.2f}, time: {result.duration:.2f}s)"
@@ -770,8 +800,8 @@ def run(
                     tool_name = tc.get("name", "unknown")
                     console.print(f"  [dim]Tool called: {tool_name}[/dim]")
 
-            # Rate limit delay between tests
-            if i < len(test_cases):
+            # Rate limit delay between tests (none when no model is involved)
+            if i < len(test_cases) and (test_case.requires_llm or test_cases[i].requires_llm):
                 if effective_provider in (
                     "claude-sdk",
                     "claude-cli",
@@ -799,6 +829,10 @@ def run(
         total_tokens = 0
         for result in results:
             status = "[green]PASS[/green]" if result.passed else "[red]FAIL[/red]"
+            if result.status == "BLOCKED":
+                status = "[yellow]BLOCKED[/yellow]"
+            elif result.status == "ERROR":
+                status = "[red]ERROR[/red]"
             if result.passed:
                 total_passed += 1
 
@@ -975,6 +1009,17 @@ def run(
             except Exception as e:  # noqa: BLE001
                 console.print(f"[dim]Note: Could not write step summary: {e}[/dim]")
 
+        # Suites with direct tool-contract tests exit with the worst status
+        # (0 PASS, 1 FAIL, 2 ERROR, 3 BLOCKED) so a scheduler can tell a
+        # permission block from a broken contract without parsing output.
+        contract_exit = 0
+        if any(tc.is_tool_call for tc in test_cases):
+            from testmcpy.evals.tool_contract import worst_exit_code
+
+            contract_exit = worst_exit_code(
+                [r.status or ("PASS" if r.passed else "FAIL") for r in results]
+            )
+
         # CI gate: evaluated last so results are already saved for the UI
         # even when the gate fails the build.
         if gate_enabled:
@@ -997,12 +1042,12 @@ def run(
             )
             for failure in verdict["failures"]:
                 console.print(f"  [red]✗ {escape(failure)}[/red]")
-            return not verdict["passed"]
-        return False
+            return contract_exit or (0 if verdict["passed"] else 1)
+        return contract_exit
 
-    gate_failed = asyncio.run(run_tests())
-    if gate_failed:
-        raise typer.Exit(1)
+    exit_code = asyncio.run(run_tests())
+    if exit_code:
+        raise typer.Exit(int(exit_code))
 
 
 @app.command()
