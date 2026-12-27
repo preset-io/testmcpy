@@ -21,7 +21,8 @@
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.4",
     "recharts": "^3.8.1",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.1",
