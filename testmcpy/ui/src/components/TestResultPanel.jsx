@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { resultStatus } from '../utils/resultStatus'
 import { CheckCircle, XCircle, ChevronDown, ChevronRight, Terminal, ShieldAlert, AlertTriangle } from 'lucide-react'
 
 // Direct tool-contract tests report PASS / FAIL / BLOCKED / ERROR. BLOCKED
@@ -15,7 +16,9 @@ const STATUS_STYLES = {
  */
 function TestResultPanel({ result, initialExpanded = false }) {
   const [expanded, setExpanded] = useState(initialExpanded)
-  const special = STATUS_STYLES[result.status]
+  // Also recovers BLOCKED/ERROR for history replays that only kept evaluations.
+  const status = resultStatus(result)
+  const special = STATUS_STYLES[status]
   const contract = result.contract
 
   return (
@@ -29,14 +32,14 @@ function TestResultPanel({ result, initialExpanded = false }) {
           {result.passed ? (
             <CheckCircle size={18} className="text-success flex-shrink-0" />
           ) : special ? (
-            <special.Icon size={18} className={`${special.className} flex-shrink-0`} aria-label={result.status} />
+            <special.Icon size={18} className={`${special.className} flex-shrink-0`} aria-label={status} />
           ) : (
             <XCircle size={18} className="text-error flex-shrink-0" />
           )}
           <span className="font-medium text-sm text-text-primary">{result.test_name}</span>
           {special && (
             <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${special.badge}`}>
-              {result.status}
+              {status}
             </span>
           )}
           {contract && (
