@@ -116,6 +116,34 @@ def build_app(token: str | None = None) -> Any:
     return guarded
 
 
+def start_in_thread(token: str | None = None) -> tuple[Any, Any, str]:
+    """Serve on a free loopback port in a daemon thread (used by the tests).
+
+    Returns ``(server, thread, url)``; stop with ``server.should_exit = True``.
+    """
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    server = uvicorn.Server(
+        uvicorn.Config(build_app(token), host="127.0.0.1", port=port, log_level="error")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        if time.monotonic() > deadline or not thread.is_alive():
+            raise RuntimeError("fake MCP server did not start")
+        time.sleep(0.02)
+    return server, thread, f"http://127.0.0.1:{port}/mcp"
+
+
 def main() -> None:
     import uvicorn
 
