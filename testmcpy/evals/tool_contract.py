@@ -46,6 +46,7 @@ from testmcpy.evals.json_assertions import (
     evaluate_assertion,
     parse_assertion,
 )
+from testmcpy.src.mcp_primitives import MCPToolCall, _is_auth_failure
 
 RESULT_SCHEMA = "testmcpy.io/tool-contract-result/v1"
 
@@ -351,8 +352,6 @@ def _skip_expectations(outcome: ContractOutcome, why: str) -> None:
 
 
 async def _run(client: Any, spec: ToolCallSpec, outcome: ContractOutcome) -> None:
-    from testmcpy.src.mcp_client import MCPToolCall
-
     # 1. Exact-name advertisement. No fuzzy matching, no gateway guessing: a
     #    tool that is not advertised under this exact name is never called.
     try:
@@ -364,8 +363,6 @@ async def _run(client: Any, spec: ToolCallSpec, outcome: ContractOutcome) -> Non
         _skip_expectations(outcome, "tool list unavailable")
         return
     except Exception as exc:  # noqa: BLE001 - classified below
-        from testmcpy.src.mcp_client import _is_auth_failure
-
         status = BLOCKED if _is_auth_failure(exc) else ERROR
         outcome.checks.append(
             ContractCheck("tool.advertised", status, f"tools/list failed: {type(exc).__name__}")
@@ -474,8 +471,6 @@ async def run_tool_contract(client: Any, spec: ToolCallSpec) -> ContractOutcome:
 
 def connection_outcome(spec: ToolCallSpec, exc: BaseException, duration_ms: int) -> ContractOutcome:
     """Outcome for a test whose MCP connection could not be established."""
-    from testmcpy.src.mcp_client import _is_auth_failure
-
     outcome = ContractOutcome(spec=spec, duration_ms=duration_ms)
     if _is_auth_failure(exc):
         status, label = BLOCKED, "MCP server rejected the credentials"

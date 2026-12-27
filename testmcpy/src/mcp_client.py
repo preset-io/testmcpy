@@ -35,6 +35,11 @@ from mcp.types import Tool as MCPToolDef
 
 from testmcpy.auth_debugger import AuthDebugger
 from testmcpy.scrubber import register_secret, register_secrets_from_auth
+
+# Re-exported: these used to live here and are still imported from here.
+from testmcpy.src.mcp_primitives import _AUTH_STATUS_CODES as _AUTH_STATUS_CODES
+from testmcpy.src.mcp_primitives import MCPToolCall as MCPToolCall
+from testmcpy.src.mcp_primitives import _is_auth_failure as _is_auth_failure
 from testmcpy.src.oauth_storage import (
     create_oauth_key_value_store,
     create_oauth_token_storage,
@@ -366,37 +371,6 @@ class MCPConnectionError(MCPError):
     pass
 
 
-_AUTH_STATUS_CODES = (401, 403)
-
-
-def _is_auth_failure(exc: BaseException) -> bool:
-    """True when ``exc`` (or anything it wraps) is an HTTP 401/403 response.
-
-    Walks ``__cause__``/``__context__`` and exception groups, since the
-    streamable-HTTP transport surfaces HTTP failures wrapped in task groups.
-    """
-    seen: set[int] = set()
-    stack: list[BaseException] = [exc]
-    while stack:
-        current = stack.pop()
-        if id(current) in seen:
-            continue
-        seen.add(id(current))
-        if isinstance(current, httpx.HTTPStatusError):
-            if current.response.status_code in _AUTH_STATUS_CODES:
-                return True
-        text = str(current)
-        if any(marker in text for marker in ("401 Unauthorized", "403 Forbidden")):
-            return True
-        nested = getattr(current, "exceptions", None)
-        if isinstance(nested, (list, tuple)):
-            stack.extend(e for e in nested if isinstance(e, BaseException))
-        for linked in (current.__cause__, current.__context__):
-            if linked is not None:
-                stack.append(linked)
-    return False
-
-
 def _tool_error_text(result: dict[str, Any]) -> str | None:
     """Joined text blocks of an ``isError`` tool result, if any."""
     content = result.get("content")
@@ -507,15 +481,6 @@ class MCPTool:
             if isinstance(data.get("annotations"), dict)
             else None,
         )
-
-
-@dataclass
-class MCPToolCall:
-    """Represents a tool call to be executed."""
-
-    name: str
-    arguments: dict[str, Any]
-    id: str | None = None
 
 
 @dataclass
