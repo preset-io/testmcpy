@@ -20,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   web UI with no LLM provider configured. The gateway smoke lane now shares the
   same assertion code. See `context/concepts/test-format.md` and
   `examples/tool-contracts/`.
+- Web UI: a **Form** view in the Test Manager (YAML / Form switch) authors
+  tool-contract tests: exact tool name with profile suggestions, validated JSON
+  arguments, timeout, an explicit destructive opt-in, and add/edit/remove checks
+  for every operator with typed values. It rewrites only the YAML keys you
+  change (comments, LLM tests and unknown keys are kept), blocks Save on invalid
+  input, asks before dropping a comment, runs a test with no LLM and shows each
+  check's result. New files can start from a tool-contract template. Adds the
+  `yaml` npm package (no dependencies).
 - `testmcpy gateway-smoke` (`python -m testmcpy.gateway_smoke`): a compact, read-only,
   deterministic smoke lane for an MCP gateway with no LLM calls. It checks the
   unauthenticated challenge and a credentialed `initialize`, runs bounded tool

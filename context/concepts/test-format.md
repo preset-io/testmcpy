@@ -379,6 +379,11 @@ the web UI Test Manager. A suite with only `tool_call` tests and an explicit
 server. See `examples/tool-contracts/` for a runnable suite and a local fake
 server.
 
+In the web UI, the Test Manager's **Form** view (YAML / Form switch) edits
+these tests without hand-writing YAML: exact tool name, JSON arguments,
+timeout, the destructive opt-in and every `expect` operator with typed values,
+rewriting only the keys you change and showing per-check results after a run.
+
 ## Complete Example
 
 ```yaml

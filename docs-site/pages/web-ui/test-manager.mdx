@@ -29,6 +29,29 @@ The Monaco-based editor supports:
 - A status bar showing the cursor position.
 - A note when a suite declares `provider`/`model` at the top level — that override takes precedence over the selected LLM profile default.
 
+## Tool contract form
+
+Use the **YAML / Form** switch on the editor tab to author direct tool-contract tests (`tool_call` + `expect`, no LLM) without hand-writing YAML. Each test is a card with:
+
+- the **exact tool name** (suggested from the selected MCP profile, with a warning when the profile does not advertise it — such a test FAILs without calling anything),
+- **arguments** as a JSON object, validated as you type,
+- a **timeout**, and an explicit **allow destructive** opt-in that is off by default and never set for you,
+- **expectations**: add, edit or remove checks with any operator (`exists`, `type`, `equals`, `contains`, `min_length`) and a typed value (string, number, boolean, null or JSON).
+
+The form edits the same YAML buffer as the code view, so **Edit / Save / Cancel** work as usual and only the keys you change are rewritten — comments, other tests (including LLM tests, listed read-only) and unknown keys are kept. Invalid fields block Save instead of being dropped, and a change that would remove a YAML comment asks first. Files can start from the **Tool contract test** template in the new-file dialog.
+
+![Authoring a tool contract test](/screenshots/tool-contract-form.png)
+
+Invalid input is held in the form and Save stays disabled until it is fixed:
+
+![Validation blocks saving](/screenshots/tool-contract-validation.png)
+
+After a run, each card shows the test status (PASS, FAIL, BLOCKED, ERROR) and every check's own result, while the Results tab lists BLOCKED and ERROR distinctly:
+
+![Run results in the form](/screenshots/tool-contract-results.png)
+
+![Per-check results](/screenshots/tool-contract-checks.png)
+
 ## Running tests
 
 - Pick MCP profile(s) and an LLM profile in the header, then run the open suite.
