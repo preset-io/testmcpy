@@ -383,6 +383,9 @@ In the web UI, the Test Manager's **Form** view (YAML / Form switch) edits
 these tests without hand-writing YAML: exact tool name, JSON arguments,
 timeout, the destructive opt-in and every `expect` operator with typed values,
 rewriting only the keys you change and showing per-check results after a run.
+It also edits a file whose single test sits at the top level (no `tests:`
+list) in place, and shows each tool's advertised read-only/destructive
+annotations before it runs (missing annotations are reported as unknown).
 
 ## Complete Example
 
