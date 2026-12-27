@@ -306,6 +306,86 @@ retry:
 
 **Use sparingly** - flaky tests should be fixed, not retried.
 
+## Direct Tool-Contract Tests (no LLM)
+
+A test with a `tool_call` block skips the model entirely. testmcpy calls the
+named tool once with the declared arguments and checks the result against
+declarative `expect` assertions. Use it to pin a tool's response contract
+(shape, field types, required fields) deterministically, with zero model
+cost and no flakiness from model behaviour.
+
+```yaml
+tests:
+  - name: server_info_contract
+    tool_call:
+      tool: get_server_info      # exact advertised name; never guessed
+      arguments: {}
+      timeout: 15                # seconds per MCP operation (default 30, max 300)
+    expect:
+      - path: server_summary
+        type: object
+      - path: feature_flags
+        type: object
+      - path: generated_at
+        type: string
+      - path: status
+        exists: true
+```
+
+**`tool_call` fields**
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `tool` | required | Exact tool name. Patterns and near-matches are rejected; a tool that is not advertised under this name is never called. |
+| `arguments` | empty object | Arguments passed as-is. |
+| `timeout` | `30` | Per-operation timeout. The whole test has a hard budget of `3 × timeout + 5` seconds. |
+| `allow_destructive` | `false` | A tool annotated `destructiveHint: true` (or `readOnlyHint: false`) is refused as BLOCKED unless this is `true`. |
+| `permission_error_patterns` | built-in list | Regexes matched against a tool error message to classify it as a permission denial (BLOCKED) instead of a failure. |
+
+**`expect` assertions**: each item is a dot `path` into the payload (integer
+segments index arrays, e.g. `items.0.id`) plus exactly one operation:
+`exists` (bool), `type` (`string`, `number`, `integer`, `boolean`, `object`,
+`array`, `null`; `number` also accepts integers), `equals`, `contains`
+(array membership or substring) or `min_length`. The payload is the tool's
+`structuredContent` when present, otherwise the first text block that parses
+as JSON.
+
+**Statuses** (the worst one wins):
+
+| Status | When | `testmcpy run` exit code |
+| --- | --- | --- |
+| `PASS` | The call succeeded and every assertion held. | 0 |
+| `FAIL` | The tool is not advertised, returned `isError`, returned no JSON, or an assertion did not hold. | 1 |
+| `ERROR` | Connection or transport failure, timeout, or the time budget ran out. | 2 |
+| `BLOCKED` | The server denied permission (HTTP 401/403, or a permission-shaped tool error), or a destructive tool was not opted in. | 3 |
+
+Exit codes apply to any suite that contains tool-contract tests; other suites
+keep their existing exit behaviour.
+
+**Guarantees**
+
+- No model: the LLM provider is never created or initialized, and the result
+  records `llm_calls: 0`. A suite made only of `tool_call` tests needs no
+  provider configured, from the CLI or the web UI.
+- Bounded: one `tools/list` (cached by the client when warm) and exactly one
+  `tools/call` per test; nothing is retried. On HTTP 401 with OAuth the
+  client may refresh its token and repeat the call once.
+- `tool_call` tests cannot also use `prompt`, `evaluators`, `steps`,
+  `setup`/`teardown`, `load_test` or tool filters; such a file fails to
+  load. Test-level `auth` is supported.
+- Results use the normal result shape (`evaluations`, `tool_calls`,
+  `tool_results`) plus `status` and a machine-readable `contract` object
+  (schema `testmcpy.io/tool-contract-result/v1`) with per-check evidence.
+  Results pass through the usual secret scrubber, and the stored tool
+  payload is truncated to 20,000 characters (assertions see all of it).
+
+Run a suite like any other: `testmcpy run contracts.yaml --mcp-url <url>`
+(add `--output results.json` for the machine-readable report), or open it in
+the web UI Test Manager. A suite with only `tool_call` tests and an explicit
+`--mcp-url` always connects to that URL, never to the default profile's
+server. See `examples/tool-contracts/` for a runnable suite and a local fake
+server.
+
 ## Complete Example
 
 ```yaml

@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Direct tool-contract tests: a test with a `tool_call` block (exact tool name,
+  arguments, timeout) and declarative `expect` assertions (`exists`, `type`,
+  `equals`, `contains`, `min_length` on a dot path) calls one MCP tool with no
+  model and checks its `structuredContent` or JSON text. Results are
+  PASS / FAIL / BLOCKED / ERROR: permission denials are BLOCKED, `isError` and
+  failed assertions are FAIL, transport errors and timeouts are ERROR. One call
+  per test, no retries, a hard time budget, destructive tools refused unless
+  opted in, and a machine-readable `contract` block in every result. Works from
+  `testmcpy run` (which then exits 0 / 1 / 2 / 3 for the worst status) and the
+  web UI with no LLM provider configured. The gateway smoke lane now shares the
+  same assertion code. See `context/concepts/test-format.md` and
+  `examples/tool-contracts/`.
 - `testmcpy gateway-smoke` (`python -m testmcpy.gateway_smoke`): a compact, read-only,
   deterministic smoke lane for an MCP gateway with no LLM calls. It checks the
   unauthenticated challenge and a credentialed `initialize`, runs bounded tool
