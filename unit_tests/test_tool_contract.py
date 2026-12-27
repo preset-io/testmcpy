@@ -422,7 +422,7 @@ class _StubClient:
 async def test_registered_secrets_are_redacted_from_results() -> None:
     from testmcpy.scrubber import register_secret, reset_cache
 
-    secret = "sk-test-tool-contract-0123456789abcdef"
+    secret = "fake-redaction-probe-value-0123456789"
     register_secret(secret)
     client = _StubClient(
         MCPToolResult(

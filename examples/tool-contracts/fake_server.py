@@ -3,7 +3,7 @@
 Run it, then point ``testmcpy run`` at it::
 
     python examples/tool-contracts/fake_server.py            # http://127.0.0.1:8765/mcp
-    python examples/tool-contracts/fake_server.py --token s3cret   # require a bearer token
+    python examples/tool-contracts/fake_server.py --token example-token   # require a bearer token
 
     testmcpy run examples/tool-contracts/tool-contracts.yaml \\
         --mcp-url http://127.0.0.1:8765/mcp
