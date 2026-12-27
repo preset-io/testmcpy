@@ -19,7 +19,7 @@
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-markdown": "^10.1.0",
-    "react-router-dom": "^7.18.4",
+    "react-router-dom": "^7.18.8",
     "recharts": "^3.8.1",
     "remark-gfm": "^4.0.1",
     "yaml": "^2.9.1"
