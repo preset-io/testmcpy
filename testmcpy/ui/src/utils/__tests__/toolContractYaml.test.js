@@ -3,7 +3,7 @@ import { parseDocument } from 'yaml'
 import {
   parseSuite, formFromTest, newContractForm, newExpectRow, rowForOp,
   validateContract, hasErrors, applyContract, removeTest, lostComments,
-  TOOL_CONTRACT_TEMPLATE,
+  TOOL_CONTRACT_TEMPLATE, ROOT, toolSafety, isDestructive,
 } from '../toolContractYaml'
 
 const SUITE = `version: "1.0"
@@ -49,7 +49,7 @@ describe('parseSuite', () => {
 
   it('reports syntax errors and single-test documents instead of guessing', () => {
     expect(parseSuite('tests: [').error).toMatch(/syntax/i)
-    expect(parseSuite('name: x\nprompt: y\n').error).toMatch(/single-test/)
+    expect(parseSuite('name: x\nprompt: y\n').error).toMatch(/single LLM test/)
     expect(parseSuite('').error).toBeNull()
   })
 })
@@ -166,5 +166,78 @@ describe('removeTest / lostComments', () => {
     const out = removeTest(SUITE, 0)
     expect(load(out).tests.map((t) => t.name)).toEqual(['info_contract'])
     expect(lostComments(SUITE, out)).toContain('keep: prompt comment')
+  })
+})
+
+const SINGLE = `# Single tool contract at the top level
+version: "1.0"
+name: solo_contract
+owner_note: keep me   # unknown top-level key
+tool_call:
+  tool: get_server_info
+  arguments: {}
+  permission_error_patterns: ["nope"]
+expect:
+  # why
+  - path: status
+    exists: true
+`
+
+describe('single-test documents', () => {
+  it('parses a root tool_call as one editable test', () => {
+    const { tests, error, single } = parseSuite(SINGLE)
+    expect(error).toBeNull()
+    expect(single).toBe(true)
+    expect(tests).toHaveLength(1)
+    expect(tests[0].index).toBe(ROOT)
+    expect(tests[0].form.tool).toBe('get_server_info')
+  })
+
+  it('round-trips byte-for-byte and edits in place without adding a tests list', () => {
+    const form = parseSuite(SINGLE).tests[0].form
+    expect(applyContract(SINGLE, ROOT, form)).toBe(SINGLE)
+    const out = applyContract(SINGLE, ROOT, { ...form, tool: 'get_server_status', timeout: '20' })
+    const data = load(out)
+    expect(data.tests).toBeUndefined()
+    expect(data.owner_note).toBe('keep me')
+    expect(data.tool_call).toEqual({
+      tool: 'get_server_status', arguments: {}, permission_error_patterns: ['nope'], timeout: 20,
+    })
+    expect(lostComments(SINGLE, out)).toEqual([])
+  })
+
+  it('cannot remove its only test', () => {
+    expect(() => removeTest(SINGLE, ROOT)).toThrow()
+  })
+})
+
+describe('toolSafety', () => {
+  const tools = [
+    { name: 'read_tool', annotations: { readOnlyHint: true } },
+    { name: 'delete_tool', annotations: { destructiveHint: true } },
+    { name: 'implicit_destructive', annotations: { readOnlyHint: false } },
+    { name: 'write_tool', annotations: { readOnlyHint: false, destructiveHint: false } },
+    { name: 'bare_tool', annotations: null },
+  ]
+  it.each([
+    ['read_tool', false, 'read_only'],
+    ['delete_tool', false, 'destructive'],
+    ['delete_tool', true, 'destructive_allowed'],
+    ['implicit_destructive', false, 'destructive'],
+    ['write_tool', false, 'write'],
+    ['bare_tool', false, 'unknown'],
+    ['missing_tool', false, 'not_advertised'],
+  ])('%s (allow=%s) -> %s', (name, allow, level) => {
+    expect(toolSafety(tools, name, allow).level).toBe(level)
+  })
+  it('treats unavailable metadata as unknown, never safe', () => {
+    expect(toolSafety(null, 'read_tool', false).level).toBe('unavailable')
+    expect(toolSafety(null, 'read_tool', false).message).toMatch(/unknown/)
+    expect(toolSafety(tools, 'bare_tool', false).message).toMatch(/unknown, not safe/)
+  })
+  it('matches the runner rule', () => {
+    expect(isDestructive({ destructiveHint: true, readOnlyHint: true })).toBe(true)
+    expect(isDestructive({ readOnlyHint: false, destructiveHint: false })).toBe(false)
+    expect(isDestructive(undefined)).toBe(false)
   })
 })

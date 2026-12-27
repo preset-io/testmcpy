@@ -7,7 +7,18 @@ import {
   ASSERTION_OPS, JSON_TYPES, VALUE_KINDS, MAX_TIMEOUT,
   parseSuite, newContractForm, newExpectRow, rowForOp,
   validateContract, hasErrors, applyContract, removeTest, lostComments,
+  toolSafety, ROOT,
 } from '../utils/toolContractYaml'
+
+const SAFETY_STYLE = {
+  destructive: { Icon: ShieldAlert, cls: 'bg-error/10 border-error/40 text-error' },
+  destructive_allowed: { Icon: ShieldAlert, cls: 'bg-warning/10 border-warning/40 text-warning' },
+  read_only: { Icon: CheckCircle, cls: 'bg-success/10 border-success/30 text-success' },
+  write: { Icon: Info, cls: 'bg-surface border-border text-text-secondary' },
+  unknown: { Icon: AlertTriangle, cls: 'bg-warning/10 border-warning/40 text-warning' },
+  unavailable: { Icon: AlertTriangle, cls: 'bg-warning/10 border-warning/40 text-warning' },
+  not_advertised: { Icon: AlertTriangle, cls: 'bg-warning/10 border-warning/40 text-warning' },
+}
 
 const OP_HELP = {
   exists: 'field is (or is not) present',
@@ -98,7 +109,7 @@ function ValueInput({ row, disabled, onChange, error }) {
 }
 
 function ContractCard({
-  form, errors, editable, toolNames, toolsProfile, result, resultStale, commentLoss,
+  form, errors, editable, tools, result, resultStale, commentLoss, removable,
   onChange, onRemove, onRun, runDisabledReason, onAcceptCommentLoss, onRevert,
 }) {
   const checks = result?.contract?.checks || []
@@ -106,7 +117,8 @@ function ContractCard({
   const preChecks = checks.filter((c) => !c.id.startsWith('expect.'))
   const update = (patch) => onChange({ ...form, ...patch })
   const updateRow = (i, patch) => update({ expect: form.expect.map((r, j) => (j === i ? { ...r, ...patch } : r)) })
-  const advertised = toolNames && form.tool && !toolNames.includes(form.tool)
+  const safety = errors.tool ? null : toolSafety(tools, form.tool, form.allowDestructive)
+  const needsOptIn = safety?.level === 'destructive'
   const dis = !editable
   return (
     <div className="bg-surface rounded-lg border border-border p-4 space-y-3" data-testid="contract-card">
@@ -122,7 +134,7 @@ function ContractCard({
           disabled={!!runDisabledReason} title={runDisabledReason || 'Run this test now (no LLM)'}>
           <Play size={12} /><span>Run</span>
         </button>
-        {editable && (
+        {editable && removable && (
           <button type="button" className="p-1.5 rounded hover:bg-error/20 text-error" onClick={onRemove}
             aria-label={`Remove test ${form.name}`} title="Remove this test">
             <Trash2 size={14} />
@@ -141,11 +153,6 @@ function ContractCard({
             list="tool-contract-tool-names" value={form.tool} disabled={dis} placeholder="get_server_info"
             onChange={(e) => update({ tool: e.target.value })} />
           <FieldError>{errors.tool}</FieldError>
-          {!errors.tool && advertised && (
-            <p className="text-xs text-warning mt-1">
-              Not advertised by profile “{toolsProfile}”. The run will FAIL without calling anything.
-            </p>
-          )}
         </div>
         <div>
           <label className="block text-xs font-medium mb-1" htmlFor={`timeout-${form.name}`}>Timeout (s)</label>
@@ -165,7 +172,21 @@ function ContractCard({
         <FieldError>{errors.arguments}</FieldError>
       </div>
 
-      <label className={`flex items-start gap-2 text-xs ${form.allowDestructive ? 'text-warning' : 'text-text-secondary'}`}>
+      {safety && (() => {
+        const style = SAFETY_STYLE[safety.level]
+        const { Icon } = style
+        return (
+          <div className={`flex items-start gap-2 text-xs border rounded p-2 ${style.cls}`}
+            data-testid="tool-safety" data-level={safety.level}>
+            <Icon size={14} className="flex-shrink-0 mt-0.5" />
+            <span>{safety.message}</span>
+          </div>
+        )
+      })()}
+
+      <label className={`flex items-start gap-2 text-xs rounded ${
+        needsOptIn ? 'text-error font-medium ring-1 ring-error/40 p-1.5' : form.allowDestructive ? 'text-warning' : 'text-text-secondary'
+      }`}>
         <input type="checkbox" checked={form.allowDestructive} disabled={dis}
           onChange={(e) => update({ allowDestructive: e.target.checked })} />
         <span>
@@ -275,7 +296,8 @@ export default function ToolContractEditor({
   // index -> draft form; 'new:<n>' -> unsaved new test drafts
   const [drafts, setDrafts] = useState({})
   const [commentLoss, setCommentLoss] = useState({}) // key -> {lost, next}
-  const [toolNames, setToolNames] = useState(null)
+  // /api/mcp/tools for the selected profile; null = not loaded / unavailable.
+  const [tools, setTools] = useState(null)
   const lastEmitted = useRef(content)
   const newCounter = useRef(0)
 
@@ -290,12 +312,12 @@ export default function ToolContractEditor({
 
   useEffect(() => {
     let cancelled = false
-    setToolNames(null)
+    setTools(null)
     if (!mcpProfile) return undefined
     fetch(`/api/mcp/tools?profiles=${encodeURIComponent(mcpProfile)}`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((tools) => {
-        if (!cancelled && Array.isArray(tools)) setToolNames(tools.map((t) => t.name))
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) setTools(list)
       })
       .catch(() => {})
     return () => { cancelled = true }
@@ -355,6 +377,7 @@ export default function ToolContractEditor({
   }
 
   const addTest = () => {
+    if (suite.single) return
     if (!editable) {
       onRequestEdit?.()
     }
@@ -398,7 +421,7 @@ export default function ToolContractEditor({
   return (
     <div className="h-full overflow-auto p-4 space-y-4" data-testid="tool-contract-editor">
       <datalist id="tool-contract-tool-names">
-        {(toolNames || []).map((n) => <option key={n} value={n} />)}
+        {(tools || []).map((t) => <option key={t.name} value={t.name} />)}
       </datalist>
       <div className="flex items-start justify-between gap-4">
         <div>
@@ -414,24 +437,32 @@ export default function ToolContractEditor({
             </p>
           )}
         </div>
-        <button type="button" className="btn btn-primary text-xs flex-shrink-0" onClick={addTest}>
+        <button type="button" className="btn btn-primary text-xs flex-shrink-0" onClick={addTest}
+          disabled={!!suite.single}
+          title={suite.single ? 'This file holds a single test at the top level' : 'Add a tool contract test'}>
           <Plus size={14} /><span>Add tool contract test</span>
         </button>
       </div>
+      {suite.single && (
+        <p className="text-xs text-text-tertiary flex items-center gap-1" data-testid="single-doc-note">
+          <Info size={12} /> Single-test file: the test lives at the top level (no <code>tests:</code> list) and is
+          edited in place. To add more tests, convert it to a <code>tests:</code> list in the YAML view.
+        </p>
+      )}
 
       {entries.length === 0 && (
         <p className="text-sm text-text-tertiary italic">No tool contract tests in this file yet.</p>
       )}
       {entries.map((entry) => {
-        const saved = entry.index !== null ? suite.tests[entry.index]?.name : null
+        const saved = entry.index !== null ? suite.tests.find((t) => t.index === entry.index)?.name : null
         return (
           <ContractCard
             key={entry.key}
             form={entry.form}
             errors={errorsByKey[entry.key]}
             editable={editable}
-            toolNames={toolNames}
-            toolsProfile={mcpProfile}
+            tools={tools}
+            removable={entry.index !== ROOT}
             result={saved ? resultByName[saved] : null}
             resultStale={resultStale}
             commentLoss={commentLoss[entry.key]?.lost}

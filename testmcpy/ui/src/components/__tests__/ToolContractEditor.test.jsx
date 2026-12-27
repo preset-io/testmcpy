@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { parseDocument } from 'yaml'
 import ToolContractEditor from '../ToolContractEditor'
@@ -20,7 +20,7 @@ tests:
         exists: true
 `
 
-function Harness({ initial = SUITE, editable = true, results = null, onState }) {
+function Harness({ initial = SUITE, editable = true, results = null, onState, mcpProfile = null }) {
   const [content, setContent] = useState(initial)
   const [valid, setValid] = useState(true)
   onState?.({ content, valid })
@@ -33,7 +33,7 @@ function Harness({ initial = SUITE, editable = true, results = null, onState }) 
       onRunTest={vi.fn()}
       runDisabledReason={null}
       results={results}
-      mcpProfile={null}
+      mcpProfile={mcpProfile}
     />
   )
 }
@@ -154,5 +154,57 @@ describe('ToolContractEditor', () => {
     render(<Harness onState={track} initial={'tests: ['} />)
     expect(screen.getByText(/YAML syntax error/)).toBeTruthy()
     expect(screen.queryByTestId('contract-card')).toBeNull()
+  })
+
+  it('edits a single root test in place, without converting it to a tests list', () => {
+    const single = `# solo
+name: solo_contract
+extra_key: kept
+tool_call:
+  tool: get_server_info
+  arguments: {}
+expect:
+  - path: status
+    exists: true
+`
+    render(<Harness onState={track} initial={single} />)
+    expect(screen.getByTestId('single-doc-note')).toBeTruthy()
+    expect(screen.getByText('Add tool contract test').closest('button')).toBeDisabled()
+    expect(screen.queryByLabelText('Remove test solo_contract')).toBeNull()
+    fireEvent.change(screen.getByDisplayValue('get_server_info'), { target: { value: 'get_server_status' } })
+    expect(data().tests).toBeUndefined()
+    expect(data().tool_call.tool).toBe('get_server_status')
+    expect(data().extra_key).toBe('kept')
+    expect(state.content).toContain('# solo')
+  })
+
+  it('shows tool safety from the selected profile and never opts in for you', async () => {
+    global.fetch = vi.fn(() => Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve([
+        { name: 'get_server_info', annotations: { readOnlyHint: true } },
+        { name: 'delete_all_records', annotations: { readOnlyHint: false, destructiveHint: true } },
+        { name: 'get_bare', annotations: null },
+      ]),
+    }))
+    render(<Harness onState={track} mcpProfile="fake-local" />)
+    const safety = () => screen.getByTestId('tool-safety')
+    await waitFor(() => expect(safety().dataset.level).toBe('read_only'))
+    const tool = screen.getByDisplayValue('get_server_info')
+    fireEvent.change(tool, { target: { value: 'delete_all_records' } })
+    expect(safety().dataset.level).toBe('destructive')
+    expect(safety().textContent).toMatch(/BLOCKED/)
+    expect(state.content).not.toMatch(/allow_destructive/)
+    fireEvent.click(screen.getByLabelText(/Allow calling a tool annotated destructive/))
+    expect(safety().dataset.level).toBe('destructive_allowed')
+    expect(data().tests[1].tool_call.allow_destructive).toBe(true)
+    fireEvent.change(tool, { target: { value: 'get_bare' } })
+    expect(safety().dataset.level).toBe('unknown')
+    expect(safety().textContent).toMatch(/unknown, not safe/)
+  })
+
+  it('reports metadata as unavailable (not safe) without a profile', () => {
+    render(<Harness onState={track} />)
+    expect(screen.getByTestId('tool-safety').dataset.level).toBe('unavailable')
   })
 })

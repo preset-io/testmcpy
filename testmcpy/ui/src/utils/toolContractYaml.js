@@ -15,6 +15,8 @@ export const JSON_TYPES = ['string', 'number', 'integer', 'boolean', 'object', '
 export const VALUE_KINDS = ['string', 'number', 'boolean', 'null', 'json']
 export const DEFAULT_TIMEOUT = 30
 export const MAX_TIMEOUT = 300
+// Index of the test in a single-test document (no `tests:` list).
+export const ROOT = 'root'
 
 // Test-level keys a tool_call test cannot use (it runs without a model).
 const INCOMPATIBLE_KEYS = [
@@ -46,9 +48,19 @@ export function parseSuite(content) {
   }
   if (data.tests === undefined) {
     if (Object.keys(data).length === 0) return { tests: [], error: null }
+    if ('tool_call' in data) {
+      // A single tool-contract test at the document root: edited in place,
+      // never converted to a `tests:` list.
+      const name = String(data.name ?? 'test')
+      return {
+        tests: [{ index: ROOT, name, kind: 'tool_call', raw: data, form: formFromTest(data) }],
+        error: null,
+        single: true,
+      }
+    }
     return {
       tests: [],
-      error: 'This file is a single-test document (no `tests:` list). Edit it in the YAML view.',
+      error: 'This file is a single LLM test (no `tests:` list). Edit it in the YAML view.',
     }
   }
   if (!Array.isArray(data.tests)) {
@@ -235,7 +247,8 @@ export function applyContract(content, index, form) {
     doc.get('tests').add(doc.createNode(test))
     return doc.toString(STRINGIFY)
   }
-  const base = ['tests', index]
+  const base = index === ROOT ? [] : ['tests', index]
+  if (index === ROOT && !isMap(doc.contents)) throw new Error('Not a single-test document')
   const current = doc.getIn(base)?.toJSON?.() ?? {}
   const block = current.tool_call && typeof current.tool_call === 'object' ? current.tool_call : {}
   let changed = false
@@ -271,6 +284,7 @@ export function applyContract(content, index, form) {
 export function removeTest(content, index) {
   const doc = parseDocument(content)
   if (doc.errors.length > 0) throw new Error('The YAML has syntax errors')
+  if (index === ROOT) throw new Error('A single-test document cannot remove its only test')
   doc.deleteIn(['tests', index])
   return doc.toString(STRINGIFY)
 }
@@ -320,3 +334,44 @@ tests:
       - path: status
         exists: true
 `
+
+/** Mirror of the runner's destructive check (testmcpy/evals/tool_contract.py). */
+export function isDestructive(annotations) {
+  if (!annotations || typeof annotations !== 'object') return false
+  if (annotations.destructiveHint === true) return true
+  // Per the MCP spec destructiveHint defaults to true for non-read-only tools.
+  return annotations.readOnlyHint === false && annotations.destructiveHint == null
+}
+
+/**
+ * What the selected profile says about a tool before it runs.
+ * ``tools`` is the /api/mcp/tools list, or null when it could not be loaded.
+ * Missing metadata is reported as unknown, never as safe.
+ */
+export function toolSafety(tools, toolName, allowDestructive) {
+  if (!toolName) return null
+  if (!Array.isArray(tools)) {
+    return {
+      level: 'unavailable',
+      message: 'Tool metadata for the selected profile is unavailable, so its safety is unknown. The runner still refuses tools annotated destructive unless you allow them.',
+    }
+  }
+  const tool = tools.find((t) => t.name === toolName)
+  if (!tool) return { level: 'not_advertised', message: 'Not advertised by the selected profile. The run will FAIL without calling anything.' }
+  const ann = tool.annotations
+  if (isDestructive(ann)) {
+    return allowDestructive
+      ? { level: 'destructive_allowed', message: 'The server marks this tool destructive. You allowed it: running this test will call it for real.' }
+      : { level: 'destructive', message: 'The server marks this tool destructive. The run will be BLOCKED without calling it unless you tick “Allow calling a tool annotated destructive”.' }
+  }
+  if (ann && ann.readOnlyHint === true) {
+    return { level: 'read_only', message: 'The server marks this tool read-only.' }
+  }
+  if (ann && ann.readOnlyHint === false && ann.destructiveHint === false) {
+    return { level: 'write', message: 'The server marks this tool as changing data but not destructive. The runner will call it.' }
+  }
+  return {
+    level: 'unknown',
+    message: 'The server advertises no read-only/destructive annotation for this tool. Its safety is unknown, not safe: the runner will call it.',
+  }
+}
