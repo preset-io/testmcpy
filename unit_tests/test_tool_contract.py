@@ -420,7 +420,7 @@ class _StubClient:
 
 @pytest.mark.asyncio
 async def test_registered_secrets_are_redacted_from_results() -> None:
-    from testmcpy.scrubber import register_secret
+    from testmcpy.scrubber import register_secret, reset_cache
 
     secret = "sk-test-tool-contract-0123456789abcdef"
     register_secret(secret)
@@ -432,9 +432,14 @@ async def test_registered_secrets_are_redacted_from_results() -> None:
         )
     )
     runner = TestRunner(model="unused", provider="unused", mcp_client=client)
-    result = await runner.run_test(_case("get_server_info", [{"path": "status", "exists": True}]))
-    assert result.status == PASS
-    assert secret not in json.dumps(result.to_dict())
+    try:
+        result = await runner.run_test(
+            _case("get_server_info", [{"path": "status", "exists": True}])
+        )
+        assert result.status == PASS
+        assert secret not in json.dumps(result.to_dict())
+    finally:
+        reset_cache()  # don't leak the registration into other tests
 
 
 @pytest.mark.asyncio
