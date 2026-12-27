@@ -45,7 +45,6 @@ from testmcpy.evals.json_assertions import (
     Assertion,
     evaluate_assertion,
     parse_assertion,
-    snippet,
 )
 
 RESULT_SCHEMA = "testmcpy.io/tool-contract-result/v1"
@@ -319,6 +318,11 @@ def _stored(payload: Any, content: Any) -> Any:
     }
 
 
+def _clip(text: str, limit: int = 240) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 def is_permission_error(message: str | None, patterns: tuple[str, ...]) -> bool:
     if not message:
         return False
@@ -419,7 +423,7 @@ async def _run(client: Any, spec: ToolCallSpec, outcome: ContractOutcome) -> Non
             ContractCheck(
                 "tool.no_error",
                 status,
-                f"{label}: {snippet(message, 240)}",
+                f"{label}: {_clip(message)}",
                 {"error_kind": kind or "unknown"},
             )
         )
@@ -477,7 +481,7 @@ def connection_outcome(spec: ToolCallSpec, exc: BaseException, duration_ms: int)
         status, label = BLOCKED, "MCP server rejected the credentials"
     else:
         status, label = ERROR, "could not connect to the MCP server"
-    outcome.checks.append(ContractCheck("connect", status, f"{label}: {snippet(str(exc), 240)}"))
+    outcome.checks.append(ContractCheck("connect", status, f"{label}: {_clip(str(exc))}"))
     _skip_expectations(outcome, "not connected")
     return outcome
 
