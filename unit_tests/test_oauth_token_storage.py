@@ -154,7 +154,7 @@ async def test_mcp_oauth_persists_tokens_and_client_registration(tmp_path, monke
     assert (
         second.context.client_metadata.redirect_uris == first.context.client_metadata.redirect_uris
     )
-    assert oauth_cache_dir() == tmp_path / ".testmcpy" / "oauth-cache"
+    assert oauth_cache_dir() == tmp_path / ".testmcpy" / "oauth-cache-v2"
     assert oauth_cache_dir().is_dir()
     assert stat.S_IMODE(oauth_cache_dir().stat().st_mode) == 0o700
     assert stat.S_IMODE((oauth_cache_dir() / "oauth.key").stat().st_mode) == 0o600
@@ -163,6 +163,8 @@ async def test_mcp_oauth_persists_tokens_and_client_registration(tmp_path, monke
     )
     assert b"persisted-access-token" not in cache_contents
     assert b"registered-secret" not in cache_contents
+    assert b"refresh-token" not in cache_contents
+    assert scrub_text("registered-secret") == REDACTED
 
 
 @pytest.mark.asyncio
