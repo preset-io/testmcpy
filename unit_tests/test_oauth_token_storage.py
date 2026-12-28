@@ -478,3 +478,139 @@ def test_mcp_oauth_preserves_explicit_token_store(tmp_path, monkeypatch):
 
     assert oauth.token_storage_adapter._key_value_store is memory_store
     assert not oauth_cache_dir().exists()
+
+
+# --- fastmcp>=3.4.18 storage contract -------------------------------------
+#
+# fastmcp 3.4.18 reloads a persisted token through
+# ``TokenStorageAdapter.get_stored_token()`` (not ``get_tokens()``) and only
+# refreshes it at the token endpoint, for the client, that issued it. These
+# guard testmcpy's session-bundle adapter against silently falling back to
+# fastmcp's own record (losing every persisted login on restart) and against
+# dropping the refresh binding.
+
+ISSUING_TOKEN_ENDPOINT = "https://auth.example.com/oauth/token"
+
+
+@pytest.mark.asyncio
+async def test_mcp_oauth_restart_restores_token_with_issuer_provenance(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    mcp_url = "https://mcp.example.com/mcp"
+    first = MCPOAuth(mcp_url, callback_port=51001)
+    client_info = OAuthClientInformationFull(
+        redirect_uris=["http://localhost:51001/callback"],
+        client_id="registered-client",
+    )
+    token = OAuthToken(access_token="restart-access-token", refresh_token="restart-refresh-token")
+    await first.token_storage_adapter.set_client_info(client_info)
+    # fastmcp records where a token response came from right before saving it.
+    first.token_storage_adapter.token_endpoint = ISSUING_TOKEN_ENDPOINT
+    first.token_storage_adapter.token_client_id = "registered-client"
+    await first.token_storage_adapter.set_tokens(token)
+
+    # A fresh process: new provider, same encrypted on-disk cache.
+    second = MCPOAuth(mcp_url, callback_port=51001)
+    await second._initialize()
+
+    assert second.context.current_tokens == token
+    assert second.context.client_info == client_info
+    stored = await second.token_storage_adapter.get_stored_token()
+    assert stored is not None
+    assert stored.token_endpoint == ISSUING_TOKEN_ENDPOINT
+    assert stored.bound_client_id == "registered-client"
+    # The provenance-carrying record is what fastmcp's refresh check reads.
+    assert second._stored_token == stored
+
+
+@pytest.mark.asyncio
+async def test_stored_token_provenance_survives_registration_changes():
+    store = MemoryStore()
+    mcp_url = "https://mcp.example.com/mcp"
+    redirect = "http://localhost:51001/callback"
+    storage = create_oauth_token_storage(mcp_url, key_value_store=store, redirect_uri=redirect)
+    client_info = OAuthClientInformationFull(redirect_uris=[redirect], client_id="client-a")
+    await storage.set_client_info(client_info)
+    storage.token_endpoint = ISSUING_TOKEN_ENDPOINT
+    storage.token_client_id = "client-a"
+    await storage.set_tokens(OAuthToken(access_token="paired-token", refresh_token="r"))
+
+    # Re-saving the same registration keeps the token and its provenance.
+    await storage.set_client_info(client_info)
+    stored = await storage.get_stored_token()
+    assert stored is not None and stored.token_endpoint == ISSUING_TOKEN_ENDPOINT
+
+    # Dropping a stale registration keeps the token, still bound to client-a.
+    await storage.clear_client_info()
+    stored = await storage.get_stored_token()
+    assert stored is not None
+    assert stored.access_token == "paired-token"
+    assert stored.token_endpoint == ISSUING_TOKEN_ENDPOINT
+    assert stored.bound_client_id == "client-a"
+
+    # Endpoint-wide readers (SDK providers) see the same provenance.
+    reader = create_oauth_token_storage(mcp_url, key_value_store=store)
+    reader_stored = await reader.get_stored_token()
+    assert reader_stored is not None
+    assert reader_stored.bound_client_id == "client-a"
+
+
+@pytest.mark.asyncio
+async def test_token_without_provenance_is_not_refreshable():
+    """Tokens saved before provenance existed must not be refreshed blindly."""
+    store = MemoryStore()
+    mcp_url = "https://mcp.example.com/mcp"
+    legacy = TokenStorageAdapter(async_key_value=store, server_url=mcp_url)
+    await legacy.set_tokens(OAuthToken(access_token="legacy-token", refresh_token="legacy-r"))
+
+    oauth = MCPOAuth(mcp_url, token_storage=store, callback_port=51001)
+    await oauth._initialize()
+
+    assert oauth.context.current_tokens is not None
+    assert oauth.context.current_tokens.access_token == "legacy-token"
+    stored = await oauth.token_storage_adapter.get_stored_token()
+    assert stored is not None and stored.token_endpoint is None
+    assert oauth.context.token_endpoint is None
+    assert oauth.context.can_refresh_token() is False
+
+
+def test_mcp_oauth_context_keeps_fastmcp_refresh_binding(tmp_path, monkeypatch):
+    from fastmcp.client.auth.oauth import _OAuthContext
+
+    monkeypatch.chdir(tmp_path)
+    oauth = MCPOAuth("https://mcp.example.com/mcp", callback_port=51001)
+
+    assert isinstance(oauth.context, _OAuthContext)
+    oauth.context.client_info = OAuthClientInformationFull(
+        redirect_uris=["http://localhost:51001/callback"], client_id="client-a"
+    )
+    oauth.context.current_tokens = OAuthToken(access_token="a", refresh_token="r")
+    oauth.context.token_client_id = "client-a"
+    # The SDK falls back to the MCP origin's /token without metadata.
+    oauth.context.token_endpoint = oauth.context.current_token_endpoint()
+    assert oauth.context.can_refresh_token() is True
+
+    oauth.context.token_endpoint = "https://other-issuer.example.com/token"
+    assert oauth.context.can_refresh_token() is False
+
+    oauth.context.token_endpoint = oauth.context.current_token_endpoint()
+    oauth.context.token_client_id = "client-b"
+    assert oauth.context.can_refresh_token() is False
+
+
+@pytest.mark.asyncio
+async def test_get_stored_token_registers_secrets_for_redaction(tmp_path):
+    access_token = "stored-provenance-access-token-12345"
+    refresh_token = "stored-provenance-refresh-token-12345"
+    storage = create_oauth_token_storage("https://mcp.example.com/mcp", tmp_path)
+    reset_cache()
+    try:
+        await storage.set_tokens(OAuthToken(access_token=access_token, refresh_token=refresh_token))
+        reset_cache()
+        reloaded = create_oauth_token_storage("https://mcp.example.com/mcp", tmp_path)
+        stored = await reloaded.get_stored_token()
+
+        assert stored is not None and stored.access_token == access_token
+        assert scrub_text(f"echo {access_token}") == f"echo {REDACTED}"
+        assert scrub_text(f"echo {refresh_token}") == f"echo {REDACTED}"
+    finally:
+        reset_cache()

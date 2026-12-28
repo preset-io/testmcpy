@@ -10,6 +10,7 @@ from typing import cast
 
 from cryptography.fernet import Fernet
 from fastmcp.client.auth.oauth import TokenStorageAdapter
+from fastmcp.client.auth.oauth import _StoredToken as _FastMCPStoredToken
 from key_value.aio.adapters.pydantic import PydanticAdapter
 from key_value.aio.protocols import AsyncKeyValue
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
@@ -32,6 +33,12 @@ class _OAuthSessionBundle(BaseModel):
     client_info: OAuthClientInformationFull | None = None
     tokens: OAuthToken | None = None
     stored_at: float | None = None
+    # Where ``tokens`` were issued (fastmcp>=3.4.18). fastmcp only refreshes a
+    # stored token at the endpoint, and for the client, that issued it; bundles
+    # written before this field existed read back as ``None``, which makes
+    # fastmcp re-establish (or re-login) instead of trusting them.
+    token_endpoint: str | None = None
+    bound_client_id: str | None = None
 
 
 class PersistentTokenStorageAdapter(TokenStorageAdapter):
@@ -148,9 +155,17 @@ class PersistentTokenStorageAdapter(TokenStorageAdapter):
             # client registration with a new callback URI. A dangling active
             # pointer is intentionally a cache miss, not permission to resurrect
             # credentials that a new-format flow superseded.
-            legacy_tokens = await super().get_tokens()
-            if legacy_tokens is not None:
-                snapshot = _OAuthSessionBundle(tokens=legacy_tokens)
+            # Read the base record explicitly: fastmcp's own ``get_tokens``
+            # delegates to ``get_stored_token``, which this class overrides.
+            legacy = await TokenStorageAdapter.get_stored_token(self)
+            if legacy is not None:
+                snapshot = _OAuthSessionBundle(
+                    tokens=OAuthToken.model_validate(
+                        legacy.model_dump(exclude={"token_endpoint", "bound_client_id"})
+                    ),
+                    token_endpoint=legacy.token_endpoint,
+                    bound_client_id=legacy.bound_client_id,
+                )
                 self._set_snapshot(snapshot, owned=False, legacy=True)
                 return snapshot
 
@@ -177,6 +192,25 @@ class PersistentTokenStorageAdapter(TokenStorageAdapter):
             register_secret(tokens.refresh_token)
         return tokens
 
+    async def get_stored_token(self) -> _FastMCPStoredToken | None:
+        """fastmcp>=3.4.18 reloads tokens through this, not ``get_tokens``.
+
+        Serve the same paired session bundle, together with the provenance
+        (issuing token endpoint and client id) recorded when it was saved, so
+        fastmcp's refresh binding keeps working on top of this storage.
+        """
+        tokens = await self.get_tokens()
+        if tokens is None:
+            return None
+        snapshot = self._read_snapshot
+        return _FastMCPStoredToken.model_validate(
+            {
+                **tokens.model_dump(),
+                "token_endpoint": snapshot.token_endpoint if snapshot else None,
+                "bound_client_id": snapshot.bound_client_id if snapshot else None,
+            }
+        )
+
     async def set_tokens(self, tokens: OAuthToken) -> None:
         register_secret(tokens.access_token)
         register_secret(tokens.refresh_token)
@@ -192,6 +226,9 @@ class PersistentTokenStorageAdapter(TokenStorageAdapter):
             client_info=client_info,
             tokens=tokens,
             stored_at=time.time(),
+            # Set by fastmcp's OAuth right before it saves a token response.
+            token_endpoint=self.token_endpoint,
+            bound_client_id=self.token_client_id,
         )
         await self._session_storage.put(
             key=self._session_key,
@@ -231,13 +268,14 @@ class PersistentTokenStorageAdapter(TokenStorageAdapter):
         if not preserve_tokens:
             self._session_key = self._new_session_key()
             self._ignore_redirect_pointer = True
-        tokens = snapshot.tokens if snapshot is not None and preserve_tokens else None
-        stored_at = snapshot.stored_at if snapshot is not None and preserve_tokens else None
+        kept = snapshot if snapshot is not None and preserve_tokens else None
         bundle = _OAuthSessionBundle(
             redirect_uri=self._redirect_uri,
             client_info=client_info,
-            tokens=tokens,
-            stored_at=stored_at,
+            tokens=kept.tokens if kept else None,
+            stored_at=kept.stored_at if kept else None,
+            token_endpoint=kept.token_endpoint if kept else None,
+            bound_client_id=kept.bound_client_id if kept else None,
         )
         await self._session_storage.put(
             key=self._session_key,
@@ -267,6 +305,8 @@ class PersistentTokenStorageAdapter(TokenStorageAdapter):
             redirect_uri=self._redirect_uri,
             tokens=snapshot.tokens,
             stored_at=snapshot.stored_at,
+            token_endpoint=snapshot.token_endpoint,
+            bound_client_id=snapshot.bound_client_id,
         )
         await self._session_storage.put(
             key=self._session_key,

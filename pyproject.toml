@@ -127,13 +127,31 @@ dependencies = [
     "multidict>=4.5,<7.0",
     "ollama>=0.1.0",
     "anthropic>=0.39.0,<1.0.0",
-    # fastmcp >=2.14.5 is required to stay co-installable with
-    # claude-agent-sdk: <=2.12.5 pins mcp<1.17, but claude-agent-sdk
-    # 0.2.x requires mcp>=1.23. fastmcp 2.14.5+ permits mcp>=1.24, so
-    # the resolver picks a single coherent mcp version. Don't loosen
-    # the lower bound without also re-verifying the agentic smoke test
-    # in CI (.github/workflows/ci.yml :: docker-claude-cli).
-    "fastmcp>=2.14.5,<3.0.0",
+    # fastmcp floor is security-driven: <3.2.0 is affected by
+    # GHSA-vv7q-7jx5-f767 (OpenAPI provider SSRF/path traversal),
+    # GHSA-rww4-4w9c-7733 (OAuth proxy consent) and GHSA-m8x7-r2rg-vh5g
+    # (Gemini CLI installer command injection); 3.0.0-3.4.9 is affected by
+    # GHSA-7xgj-8392-5q4r (post-transform authorization). 3.4.17/3.4.18 fix
+    # the OAuth *client* so a stored refresh token is only sent back to the
+    # token endpoint that issued it; testmcpy is exactly that client (with
+    # persistent storage) and its storage adapter implements the 3.4.18
+    # `get_stored_token` contract, so 3.4.18 is the floor.
+    # Upper bound <4: fastmcp 4.x requires mcp>=2 (and 4.2+ drops Python
+    # 3.10), which is outside the mcp<2 window shared with
+    # claude-agent-sdk / openai-agents / google-adk below. fastmcp 3.x keeps
+    # mcp>=1.24,<2, so the resolver still picks one coherent mcp version.
+    # unit_tests/test_fastmcp_dependency_floor.py guards both bounds; re-run
+    # the agentic smoke test in CI (.github/workflows/ci.yml ::
+    # docker-claude-cli) when changing them.
+    "fastmcp>=3.4.18,<4.0.0",
+    # testmcpy/src/oauth_storage.py keeps OAuth tokens in an encrypted
+    # key_value DiskStore and imports cryptography directly. fastmcp 2.x
+    # pulled both in transitively (py-key-value-aio[disk]); fastmcp 3.x only
+    # requests the [filetree,keyring,memory] extras, so declare them here.
+    # Same major line as fastmcp 3.x (>=0.4.4,<0.5.0) so the resolver keeps
+    # a single py-key-value-aio.
+    "py-key-value-aio[disk]>=0.4.4,<0.5.0",
+    "cryptography>=44.0.1",
     # Explicit direct bound on `mcp` so the intersection between
     # fastmcp's and claude-agent-sdk's transitive pins is documented in
     # one place. Without this, mcp's acceptable window is implicit in
@@ -181,7 +199,7 @@ dev = [
 server = [
     "fastapi>=0.104.0,<1.0.0",
     "uvicorn[standard]>=0.24.0,<1.0.0",
-    # websockets>=15.0.1 is required by fastmcp>=2.14 — keep the
+    # websockets>=15.0.1 is required by fastmcp>=3.4 — keep the
     # upper bound generous so we don't have to drag this pin every
     # time uvicorn/fastmcp bumps a minor.
     "websockets>=14.0,<17.0",
@@ -192,7 +210,7 @@ server = [
     # SDK belongs in `server`, not only in `sdk`.
     #
     # 0.2.x is the first line that requires mcp>=1.23 (co-pinned with
-    # fastmcp>=2.14.5 above). Keep this tight so a future SDK release
+    # fastmcp>=3.4.18 above). Keep this tight so a future SDK release
     # that bumps mcp out of fastmcp's range fails at install time
     # instead of at first agentic test run.
     "claude-agent-sdk>=0.2.0,<1.0.0",
@@ -231,7 +249,7 @@ postgres = [
 all = [
     "fastapi>=0.104.0,<1.0.0",
     "uvicorn[standard]>=0.24.0,<1.0.0",
-    # websockets>=15.0.1 is required by fastmcp>=2.14 — keep the
+    # websockets>=15.0.1 is required by fastmcp>=3.4 — keep the
     # upper bound generous so we don't have to drag this pin every
     # time uvicorn/fastmcp bumps a minor.
     "websockets>=14.0,<17.0",
