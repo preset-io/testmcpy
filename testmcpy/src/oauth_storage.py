@@ -1,9 +1,8 @@
 """Persistent storage shared by interactive OAuth and SDK providers."""
 
+import asyncio
 import hashlib
-import os
 import secrets
-import tempfile
 import time
 from pathlib import Path
 from typing import cast
@@ -11,12 +10,15 @@ from typing import cast
 from cryptography.fernet import Fernet
 from fastmcp.client.auth.oauth import TokenStorageAdapter
 from fastmcp.client.auth.oauth import _StoredToken as _FastMCPStoredToken
+from filelock import FileLock
+from key_value.aio._utils.managed_entry import ManagedEntry
 from key_value.aio.adapters.pydantic import PydanticAdapter
 from key_value.aio.protocols import AsyncKeyValue
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import BaseModel
 
 from testmcpy.scrubber import register_secret
+from testmcpy.src.oauth_cache import OAuthCache, atomic_write, check_private_file
 
 _KEY_FILE_NAME = "oauth.key"
 _TOKEN_METADATA_COLLECTION = "testmcpy-oauth-token-metadata"
@@ -150,7 +152,7 @@ class PersistentTokenStorageAdapter(TokenStorageAdapter):
             self._set_snapshot(owned, owned=True)
             return owned
 
-        if not active_exists:
+        if not active_exists and not isinstance(self._key_value_store, OAuthCache):
             # Migrate the pre-session cache as access-only state. Never pair its
             # client registration with a new callback URI. A dangling active
             # pointer is intentionally a cache miss, not permission to resurrect
@@ -179,6 +181,8 @@ class PersistentTokenStorageAdapter(TokenStorageAdapter):
         owned: bool,
         legacy: bool = False,
     ) -> None:
+        if snapshot and snapshot.client_info:
+            register_secret(snapshot.client_info.client_secret)
         self._read_snapshot = snapshot
         self._read_snapshot_is_owned = owned
         self._read_snapshot_is_legacy = legacy
@@ -230,6 +234,30 @@ class PersistentTokenStorageAdapter(TokenStorageAdapter):
             token_endpoint=self.token_endpoint,
             bound_client_id=self.token_client_id,
         )
+        if isinstance(self._key_value_store, OAuthCache):
+            await asyncio.to_thread(self._publish, self._key_value_store, bundle)
+        else:
+            await self._publish_external(bundle)
+        self._set_snapshot(bundle, owned=True)
+
+    def _publish(self, cache: OAuthCache, bundle: _OAuthSessionBundle) -> None:
+        # Commit both pointers and their target in the same replacement.
+        with cache.edit() as entries:
+            entries.setdefault(_OAUTH_SESSION_COLLECTION, {})[self._session_key] = (
+                ManagedEntry.from_ttl(value=bundle.model_dump(mode="json"), ttl=_CACHE_TTL_SECONDS)
+            )
+            pointer = ManagedEntry.from_ttl(
+                value={"session_key": self._session_key}, ttl=_CACHE_TTL_SECONDS
+            )
+            if self._redirect_uri is not None:
+                entries.setdefault(_OAUTH_REDIRECT_SESSION_COLLECTION, {})[
+                    self._redirect_session_key
+                ] = pointer
+            entries.setdefault(_OAUTH_ACTIVE_SESSION_COLLECTION, {})[self._active_session_key] = (
+                pointer
+            )
+
+    async def _publish_external(self, bundle: _OAuthSessionBundle) -> None:
         await self._session_storage.put(
             key=self._session_key,
             value=bundle,
@@ -250,7 +278,6 @@ class PersistentTokenStorageAdapter(TokenStorageAdapter):
             value={"session_key": self._session_key},
             ttl=_CACHE_TTL_SECONDS,
         )
-        self._set_snapshot(bundle, owned=True)
 
     async def get_client_info(self) -> OAuthClientInformationFull | None:
         if not self._snapshot_loaded:
@@ -284,9 +311,36 @@ class PersistentTokenStorageAdapter(TokenStorageAdapter):
         )
         self._set_snapshot(bundle, owned=True)
 
+    def _clear_cached(self, cache: OAuthCache) -> None:
+        with cache.edit() as entries:
+            active = entries.get(_OAUTH_ACTIVE_SESSION_COLLECTION, {})
+            pointer = active.get(self._active_session_key)
+            key = pointer.value.get("session_key") if pointer else None
+            if not isinstance(key, str):
+                return
+            sessions = entries.get(_OAUTH_SESSION_COLLECTION, {})
+            current = sessions.get(key)
+            # A stale registration retry must not erase a newer login/refresh.
+            if self._snapshot_loaded and (
+                not current
+                or not self._read_snapshot
+                or current.value != self._read_snapshot.model_dump(mode="json")
+                or (self._read_snapshot_is_owned and key != self._session_key)
+            ):
+                return
+            del active[self._active_session_key]
+            redirects = entries.get(_OAUTH_REDIRECT_SESSION_COLLECTION, {})
+            for redirect in list(redirects):
+                if redirect.rpartition("/oauth-redirects/")[0] == self._server_url:
+                    del redirects[redirect]
+            for session in list(sessions):
+                if session.rpartition("/oauth-sessions/")[0] == self._server_url:
+                    del sessions[session]
+            entries.get("mcp-oauth-token-issuer", {}).pop(self._get_token_issuer_cache_key(), None)
+
     async def clear(self) -> None:
-        # Abandon this generation instead of deleting a bundle that another
-        # process may have refreshed after this adapter loaded it.
+        if isinstance(self._key_value_store, OAuthCache):
+            await asyncio.to_thread(self._clear_cached, self._key_value_store)
         self._session_key = self._new_session_key()
         self._ignore_redirect_pointer = True
         self._redirect_pointer_loaded = True
@@ -339,63 +393,36 @@ class PersistentTokenStorageAdapter(TokenStorageAdapter):
 
 def oauth_cache_dir() -> Path:
     """Return the workspace-local OAuth cache directory."""
-    return Path.cwd() / ".testmcpy" / "oauth-cache"
+    return Path.cwd() / ".testmcpy" / "oauth-cache-v2"
 
 
 def _load_or_create_encryption_key(directory: Path) -> bytes:
     """Load the cache key, creating it once without cross-process races."""
     key_path = directory / _KEY_FILE_NAME
-    try:
-        key = key_path.read_bytes()
-    except FileNotFoundError:
-        candidate = Fernet.generate_key()
-        fd, temp_name = tempfile.mkstemp(prefix=".oauth-key-", dir=directory)
-        temp_path = Path(temp_name)
-        try:
-            with os.fdopen(fd, "wb") as key_file:
-                key_file.write(candidate)
-                key_file.flush()
-                os.fsync(key_file.fileno())
-            try:
-                # A hard link publishes the fully-written key only if the
-                # destination is still absent, without overwriting a winner.
-                os.link(temp_path, key_path)
-            except FileExistsError:
-                key = key_path.read_bytes()
-            else:
-                key = candidate
-        finally:
-            temp_path.unlink(missing_ok=True)
-
-    try:
-        key_path.chmod(0o600)
-    except OSError:
-        pass
-    # Validate eagerly so a corrupt key produces a clear cache-read failure.
-    Fernet(key)
-    return key
+    lock = directory / "key.lock"
+    check_private_file(lock)
+    with FileLock(lock, mode=0o600, timeout=10):
+        check_private_file(key_path)
+        if key_path.exists():
+            key_path.chmod(0o600)
+            key = key_path.read_bytes()
+        else:
+            key = Fernet.generate_key()
+            atomic_write(key_path, key)
+        Fernet(key)
+        return key
 
 
 def create_oauth_key_value_store(cache_dir: Path | None = None) -> AsyncKeyValue:
-    """Create FastMCP's encrypted, persistent AsyncKeyValue backend."""
-    from key_value.aio.stores.disk import DiskStore
-    from key_value.aio.wrappers.encryption import FernetEncryptionWrapper
-
-    directory = cache_dir or oauth_cache_dir()
+    """Use a fresh namespace even when given a custom storage root."""
+    if cache_dir and cache_dir.name == "oauth-cache":
+        raise ValueError("Legacy OAuth directory cannot be used as a storage root")
+    directory = cache_dir / "oauth-cache-v2" if cache_dir else oauth_cache_dir()
+    if directory.parent.is_symlink() or directory.is_symlink():
+        raise OSError("Unsafe OAuth cache directory")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    try:
-        directory.chmod(0o700)
-    except OSError:
-        # Some filesystems do not expose POSIX permissions. DiskStore still
-        # provides the required cross-process persistence and locking.
-        pass
-    return FernetEncryptionWrapper(
-        key_value=DiskStore(directory=directory),
-        fernet=Fernet(_load_or_create_encryption_key(directory)),
-        # A missing/replaced key invalidates old entries. Treat those as a
-        # cache miss so interactive OAuth can repair the cache by logging in.
-        raise_on_decryption_error=False,
-    )
+    directory.chmod(0o700)
+    return OAuthCache(directory, Fernet(_load_or_create_encryption_key(directory)))
 
 
 def create_oauth_token_storage(

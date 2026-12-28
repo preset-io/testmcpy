@@ -144,13 +144,9 @@ dependencies = [
     # the agentic smoke test in CI (.github/workflows/ci.yml ::
     # docker-claude-cli) when changing them.
     "fastmcp>=3.4.18,<4.0.0",
-    # testmcpy/src/oauth_storage.py keeps OAuth tokens in an encrypted
-    # key_value DiskStore and imports cryptography directly. fastmcp 2.x
-    # installed the [disk] extra (diskcache); fastmcp 3.x only requests
-    # [filetree,keyring,memory], so declare what we import here.
-    # Same major line as fastmcp 3.x (>=0.4.4,<0.5.0) so the resolver keeps
-    # a single py-key-value-aio.
-    "py-key-value-aio[disk]>=0.4.4,<0.5.0",
+    # OAuth uses the async storage interface, not the optional disk backend.
+    "py-key-value-aio>=0.4.4,<0.5.0",
+    "filelock>=3.20.3,<5",
     "cryptography>=44.0.1",
     # Explicit direct bound on `mcp` so the intersection between
     # fastmcp's and claude-agent-sdk's transitive pins is documented in

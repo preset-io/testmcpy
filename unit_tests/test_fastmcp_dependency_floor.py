@@ -75,10 +75,23 @@ def test_mcp_window_still_matches_fastmcp_3():
 def test_oauth_storage_backend_dependencies_are_declared():
     deps = _project()["dependencies"]
     key_value = _requirement("py-key-value-aio", deps)
-    assert "disk" in key_value.extras
+    assert "disk" not in key_value.extras
     # Same major line fastmcp 3.x requires, so one py-key-value-aio resolves.
     assert key_value.specifier == SpecifierSet(">=0.4.4,<0.5.0")
     _requirement("cryptography", deps)
+    _requirement("filelock", deps)
+
+
+def test_no_install_path_requests_diskcache():
+    requirements = (REPO_ROOT / "requirements.txt").read_text().splitlines()
+    for raw in _all_requirement_strings() + requirements:
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        req = Requirement(line)
+        assert req.name.lower() != "diskcache"
+        if req.name.lower().replace("_", "-") == "py-key-value-aio":
+            assert not {"disk", "all"}.intersection(req.extras)
 
 
 def test_requirements_txt_floor_matches_pyproject():
@@ -95,6 +108,3 @@ def test_requirements_txt_floor_matches_pyproject():
 def test_installed_environment_satisfies_declared_range():
     spec = _requirement("fastmcp", _project()["dependencies"]).specifier
     assert Version(version("fastmcp")) in spec
-    # The encrypted OAuth cache imports this backend; fastmcp 3.x no longer
-    # installs its diskcache dependency for us.
-    from key_value.aio.stores.disk import DiskStore  # noqa: F401

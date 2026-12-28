@@ -160,6 +160,21 @@ tests:
 
 ![Chat Interface — interactive chat against your MCP service from the browser](https://raw.githubusercontent.com/preset-io/testmcpy/main/docs/screenshots/chat.png)
 
+### Interactive OAuth cache upgrade
+
+**Sign in once again per MCP endpoint** after upgrading. Interactive OAuth and
+SDK clients now share encrypted JSON in `.testmcpy/oauth-cache-v2/`. Keep this
+workspace private: the encryption key is stored alongside the encrypted sessions.
+Anyone with access to both can read them. To sign out locally from all endpoints,
+stop running clients and remove only the v2 directory. This does not revoke tokens
+at the provider.
+
+The old `.testmcpy/oauth-cache/` may still contain credentials. testmcpy leaves
+it untouched and never reads or migrates it. Do not copy files into v2 or load
+them with older clients. Follow your organization's secure disposal and token
+revocation procedures. Prefer a fresh environment: upgrading in place may leave
+an unused DiskCache package installed.
+
 ### Headless OAuth/MCP Probe
 
 Run vendor-neutral RFC 9728/RFC 8414/OIDC discovery, noninteractive OAuth token
