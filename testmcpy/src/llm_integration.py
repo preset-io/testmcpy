@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 import aiohttp
 import httpx
 from aiohttp import web
-from key_value.shared.errors.base import BaseKeyValueError
+from key_value.aio.errors.base import BaseKeyValueError
 from multidict import CIMultiDict
 
 from testmcpy.scrubber import register_secret, register_secrets_from_auth, scrub_obj, scrub_text

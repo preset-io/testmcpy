@@ -25,11 +25,11 @@ from urllib.parse import urlsplit
 import httpx
 from fastmcp import Client
 from fastmcp.client.auth.oauth import OAuth as _FastMCPOAuth
+from fastmcp.client.auth.oauth import _OAuthContext as _FastMCPOAuthContext
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from fastmcp.utilities.http import find_available_port as _find_available_port
 from mcp.client.auth.exceptions import OAuthFlowError
-from mcp.client.auth.oauth2 import OAuthContext
 from mcp.shared.auth import ProtectedResourceMetadata
 from mcp.types import Tool as MCPToolDef
 
@@ -69,8 +69,13 @@ def _lease_callback_port() -> tuple[int, _CallbackPortLease]:
 
 
 @dataclass
-class _MCPOAuthContext(OAuthContext):
-    """OAuth context that can use a separately validated resource indicator."""
+class _MCPOAuthContext(_FastMCPOAuthContext):
+    """OAuth context that can use a separately validated resource indicator.
+
+    Extends fastmcp's own context (not the bare SDK ``OAuthContext``) so its
+    refresh binding — a stored refresh token is only sent to the token
+    endpoint, and for the client, that issued it — stays in force.
+    """
 
     resource_alias: str | None = None
 
@@ -127,9 +132,14 @@ class MCPOAuth(_FastMCPOAuth):
             kwargs["callback_port"] = callback_port
         super().__init__(mcp_url, **kwargs)
         base_context = self.context
-        self.context = _MCPOAuthContext(
-            **{field.name: getattr(base_context, field.name) for field in fields(base_context)}
-        )
+        field_names = {field.name for field in fields(base_context)}
+        context = _MCPOAuthContext(**{name: getattr(base_context, name) for name in field_names})
+        # fastmcp keeps provenance (token_endpoint, token_client_id, ...) as
+        # plain attributes rather than dataclass fields; carry them over too.
+        for name, value in vars(base_context).items():
+            if name not in field_names:
+                setattr(context, name, value)
+        self.context = context
         self._callback_port_lease = callback_port_lease
         redirect_uris = self.context.client_metadata.redirect_uris or []
         redirect_uri = str(redirect_uris[0]) if redirect_uris else None
