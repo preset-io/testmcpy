@@ -7,6 +7,9 @@ call and the output was persisted verbatim into a .results JSON that
 later surfaced in a public repo.
 """
 
+import hashlib
+import uuid
+
 import pytest
 
 from testmcpy import scrubber
@@ -17,6 +20,16 @@ from testmcpy.scrubber import (
     scrub_obj,
     scrub_text,
 )
+
+
+def _synthetic(label: str, length: int = 32) -> str:
+    """Deterministic, obviously fake credential-shaped value for a fixture.
+
+    Generated from a public label at runtime so no real (or historical)
+    secret ever lives in this file, while still being long and random-looking
+    enough to exercise the scrubber like a real token would.
+    """
+    return hashlib.sha256(f"testmcpy-synthetic-{label}".encode()).hexdigest()[:length]
 
 
 @pytest.fixture(autouse=True)
@@ -50,17 +63,18 @@ class TestKnownValueScrubbing:
         assert scrub_text("abc def") == "abc def"
 
     def test_register_secrets_from_auth(self):
+        api_token = _synthetic("jwt-api-token")
         register_secrets_from_auth(
             {
                 "type": "jwt",
                 "api_url": "https://api.example.com/v1/auth/",
-                "api_token": "REDACTED",
+                "api_token": api_token,
                 "api_secret": "fakefakefakefakefakefakefakefakefakefake",
             }
         )
         # token and secret redacted; type/url keys don't match sensitive names
-        assert REDACTED in scrub_text("got REDACTED")
-        assert REDACTED in scrub_text("got fakefakefakefakefakefakefakefakefakefake")
+        assert scrub_text(f"got {api_token}") == f"got {REDACTED}"
+        assert scrub_text("got fakefakefakefakefakefakefakefakefakefake") == f"got {REDACTED}"
         assert scrub_text("type jwt") == "type jwt"
 
     def test_input_not_mutated(self):
@@ -94,11 +108,12 @@ class TestKnownValueScrubbing:
 class TestEnvDerivedScrubbing:
     def test_env_api_key_value_scrubbed(self, monkeypatch):
         """The Dec 2025 reproduction: env var value echoed into a tool result."""
-        monkeypatch.setenv("MY_SERVICE_API_KEY", "REDACTED")
+        env_value = _synthetic("env-api-key")
+        monkeypatch.setenv("MY_SERVICE_API_KEY", env_value)
         scrubber.reset_cache()
         tool_result = {
             "tool_call_id": "toolu_01",
-            "content": "REDACTED",
+            "content": env_value,
             "is_error": False,
         }
         assert scrub_obj(tool_result)["content"] == REDACTED
@@ -144,30 +159,31 @@ class TestPatternScrubbing:
         assert out == f"Authorization: Bearer {REDACTED}"
 
     def test_dd_headers(self):
-        out = scrub_text(
-            "curl -H 'DD-API-KEY: REDACTED' "
-            "-H 'DD-APPLICATION-KEY: REDACTED'"
-        )
-        assert "d8269208" not in out
-        assert "d79a3129" not in out
-        assert out.count(REDACTED) == 2
+        api_key = _synthetic("dd-api-key")
+        app_key = _synthetic("dd-application-key", 40)
+        out = scrub_text(f"curl -H 'DD-API-KEY: {api_key}' -H 'DD-APPLICATION-KEY: {app_key}'")
+        assert api_key not in out
+        assert app_key not in out
+        # Both header values are replaced in place; the header names survive.
+        assert out == f"curl -H 'DD-API-KEY: {REDACTED} -H 'DD-APPLICATION-KEY: {REDACTED}"
 
     def test_private_key_block(self):
         pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nlines\n-----END RSA PRIVATE KEY-----"
         assert scrub_text(pem) == REDACTED
 
     def test_git_sha_survives(self):
-        sha = "REDACTED"
+        sha = hashlib.sha1(b"testmcpy-synthetic-commit").hexdigest()
         assert scrub_text(f"commit {sha}") == f"commit {sha}"
 
     def test_uuid_survives(self):
-        u = "REDACTED"
+        u = str(uuid.uuid5(uuid.NAMESPACE_URL, "https://example.com/testmcpy-synthetic-run"))
         assert scrub_text(f"run {u}") == f"run {u}"
 
 
 class TestFieldNameScrubbing:
     def test_sensitive_field_masked_first8(self):
-        obj = {"jwt_secret": "REDACTED"}
+        secret = "0badc0de" + _synthetic("jwt-secret", 24)
+        obj = {"jwt_secret": secret}
         assert scrub_obj(obj)["jwt_secret"] == "0badc0de..."
 
     def test_short_sensitive_field_fully_masked(self):

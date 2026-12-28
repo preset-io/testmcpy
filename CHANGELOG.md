@@ -8,6 +8,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Direct tool-contract tests: a test with a `tool_call` block (exact tool name,
+  arguments, timeout) and declarative `expect` assertions (`exists`, `type`,
+  `equals`, `contains`, `min_length` on a dot path) calls one MCP tool with no
+  model and checks its `structuredContent` or JSON text. Results are
+  PASS / FAIL / BLOCKED / ERROR: permission denials are BLOCKED, `isError` and
+  failed assertions are FAIL, transport errors and timeouts are ERROR. One call
+  per test, no retries, a hard time budget, destructive tools refused unless
+  opted in, and a machine-readable `contract` block in every result. Works from
+  `testmcpy run` (which then exits 0 / 1 / 2 / 3 for the worst status) and the
+  web UI with no LLM provider configured. The gateway smoke lane now shares the
+  same assertion code. See `context/concepts/test-format.md` and
+  `examples/tool-contracts/`.
+- Web UI: a **Form** view in the Test Manager (YAML / Form switch) authors
+  tool-contract tests: exact tool name with profile suggestions, validated JSON
+  arguments, timeout, an explicit destructive opt-in, and add/edit/remove checks
+  for every operator with typed values. It rewrites only the YAML keys you
+  change (comments, LLM tests and unknown keys are kept), blocks Save on invalid
+  input, asks before dropping a comment, runs a test with no LLM and shows each
+  check's result. New files can start from a tool-contract template. Adds the
+  `yaml` npm package (no dependencies).
+- Tool-contract form follow-ups: unsaved edits and invalid drafts are guarded
+  on file switch, tab close, Cancel, Escape, in-app links and reload; single
+  top-level tool-contract tests are edited in place; Results summaries count
+  PASS / FAIL / BLOCKED / ERROR separately (history replays recover statuses
+  from stored checks); and `/api/mcp/tools` now returns each tool's
+  annotations so the form shows destructive / read-only / unknown safety before
+  a run.
 - `testmcpy gateway-smoke` (`python -m testmcpy.gateway_smoke`): a compact, read-only,
   deterministic smoke lane for an MCP gateway with no LLM calls. It checks the
   unauthenticated challenge and a credentialed `initialize`, runs bounded tool

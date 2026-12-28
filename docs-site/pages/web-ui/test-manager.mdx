@@ -29,6 +29,42 @@ The Monaco-based editor supports:
 - A status bar showing the cursor position.
 - A note when a suite declares `provider`/`model` at the top level — that override takes precedence over the selected LLM profile default.
 
+## Tool contract form
+
+Use the **YAML / Form** switch on the editor tab to author direct tool-contract tests (`tool_call` + `expect`, no LLM) without hand-writing YAML. Each test is a card with:
+
+- the **exact tool name** (suggested from the selected MCP profile, with a warning when the profile does not advertise it — such a test FAILs without calling anything),
+- the tool's **safety as advertised by the profile**, before anything runs: destructive (the run is BLOCKED until you explicitly allow it), read-only, or *unknown* when the server sends no annotation or the tool list cannot be loaded — unknown is never presented as safe,
+- **arguments** as a JSON object, validated as you type,
+- a **timeout**, and an explicit **allow destructive** opt-in that is off by default and never set for you,
+- **expectations**: add, edit or remove checks with any operator (`exists`, `type`, `equals`, `contains`, `min_length`) and a typed value (string, number, boolean, null or JSON).
+
+The form edits the same YAML buffer as the code view, so **Edit / Save / Cancel** work as usual and only the keys you change are rewritten — comments, other tests (including LLM tests, listed read-only) and unknown keys are kept. Invalid fields block Save instead of being dropped, and a change that would remove a YAML comment asks first. Opening another file, closing the tab, Cancel, Escape, following an in-app link or reloading with unsaved edits (or invalid form drafts) asks before discarding; choosing Cancel keeps every input. A file holding a single test at the top level (no `tests:` list) is edited in place, never converted. Files can start from the **Tool contract test** template in the new-file dialog.
+
+![Authoring a tool contract test](/screenshots/tool-contract-form.png)
+
+Invalid input is held in the form and Save stays disabled until it is fixed:
+
+![Validation blocks saving](/screenshots/tool-contract-validation.png)
+
+The safety hint for a destructive tool, before running:
+
+![Destructive annotation before running](/screenshots/tool-contract-safety.png)
+
+Leaving with unsaved or invalid edits asks first:
+
+![Unsaved changes guard](/screenshots/tool-contract-unsaved-guard.png)
+
+After a run, each card shows the test status (PASS, FAIL, BLOCKED, ERROR) and every check's own result, and the Results tab counts Passed, Failed, Blocked and Error separately (each test once):
+
+![Run results in the form](/screenshots/tool-contract-results.png)
+
+![Per-check results](/screenshots/tool-contract-checks.png)
+
+A single top-level test, edited, saved, reopened and run:
+
+![Single-test file](/screenshots/tool-contract-single-test.png)
+
 ## Running tests
 
 - Pick MCP profile(s) and an LLM profile in the header, then run the open suite.
