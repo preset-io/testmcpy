@@ -1,5 +1,14 @@
 import React, { useState } from 'react'
-import { CheckCircle, XCircle, ChevronDown, ChevronRight, Terminal } from 'lucide-react'
+import { resultStatus } from '../utils/resultStatus'
+import { CheckCircle, XCircle, ChevronDown, ChevronRight, Terminal, ShieldAlert, AlertTriangle } from 'lucide-react'
+
+// Direct tool-contract tests report PASS / FAIL / BLOCKED / ERROR. BLOCKED
+// (permission denied) and ERROR (transport/timeout) are not assertion
+// failures, so they get their own icon and label.
+const STATUS_STYLES = {
+  BLOCKED: { Icon: ShieldAlert, className: 'text-warning', badge: 'bg-warning/10 text-warning border-warning/30' },
+  ERROR: { Icon: AlertTriangle, className: 'text-error', badge: 'bg-error/10 text-error border-error/30' },
+}
 
 /**
  * Collapsible test result panel showing test details
@@ -7,6 +16,10 @@ import { CheckCircle, XCircle, ChevronDown, ChevronRight, Terminal } from 'lucid
  */
 function TestResultPanel({ result, initialExpanded = false }) {
   const [expanded, setExpanded] = useState(initialExpanded)
+  // Also recovers BLOCKED/ERROR for history replays that only kept evaluations.
+  const status = resultStatus(result)
+  const special = STATUS_STYLES[status]
+  const contract = result.contract
 
   return (
     <div className="border border-border rounded-lg overflow-hidden">
@@ -18,10 +31,22 @@ function TestResultPanel({ result, initialExpanded = false }) {
         <div className="flex items-center gap-3">
           {result.passed ? (
             <CheckCircle size={18} className="text-success flex-shrink-0" />
+          ) : special ? (
+            <special.Icon size={18} className={`${special.className} flex-shrink-0`} aria-label={status} />
           ) : (
             <XCircle size={18} className="text-error flex-shrink-0" />
           )}
           <span className="font-medium text-sm text-text-primary">{result.test_name}</span>
+          {special && (
+            <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${special.badge}`}>
+              {status}
+            </span>
+          )}
+          {contract && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded border border-border text-text-tertiary">
+              direct tool call · no LLM
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-4 text-xs text-text-tertiary">
           {result.duration && (
@@ -117,6 +142,20 @@ function TestResultPanel({ result, initialExpanded = false }) {
                     )}
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {/* Direct tool-contract result payload */}
+          {contract && result.tool_results && result.tool_results.length > 0 && (
+            <div>
+              <h4 className="text-xs font-semibold text-text-secondary mb-1.5">
+                Tool Result{contract.payload_source ? ` (${contract.payload_source})` : ''}
+              </h4>
+              <div className="p-3 bg-surface rounded-lg border border-border max-h-48 overflow-y-auto">
+                <pre className="text-xs text-text-primary whitespace-pre-wrap font-mono">
+                  {JSON.stringify(result.tool_results[0].content, null, 2)}
+                </pre>
               </div>
             </div>
           )}
