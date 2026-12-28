@@ -102,14 +102,14 @@ async def test_mcp_oauth_rejects_non_loopback_authorization_server(tmp_path, mon
 @pytest.mark.asyncio
 async def test_oauth_authorization_error_identifies_endpoint_without_query(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    oauth = MCPOAuth("https://mcp.local.preset.zone/mcp", callback_port=51001)
+    oauth = MCPOAuth("https://mcp.local.example.com/mcp", callback_port=51001)
     client = AsyncMock()
     client.get.return_value = SimpleNamespace(status_code=500)
     client_context = MagicMock()
     client_context.__aenter__ = AsyncMock(return_value=client)
     client_context.__aexit__ = AsyncMock(return_value=None)
     authorization_url = (
-        "https://sensitive-user:sensitive-password@mcp.local.preset.zone/mcp/authorize?"
+        "https://sensitive-user:sensitive-password@mcp.local.example.com/mcp/authorize?"
         "client_id=sensitive-client-id&state=sensitive-state"
     )
 
@@ -121,7 +121,7 @@ async def test_oauth_authorization_error_identifies_endpoint_without_query(tmp_p
 
     message = str(exc_info.value)
     assert "HTTP 500" in message
-    assert "https://mcp.local.preset.zone/mcp/authorize" in message
+    assert "https://mcp.local.example.com/mcp/authorize" in message
     assert "server's OAuth configuration" in message
     assert "sensitive-client-id" not in message
     assert "sensitive-state" not in message
