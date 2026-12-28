@@ -26,6 +26,7 @@ import httpx
 from fastmcp import Client
 from fastmcp.client.auth.oauth import OAuth as _FastMCPOAuth
 from fastmcp.client.transports import StreamableHttpTransport
+from fastmcp.exceptions import ToolError
 from fastmcp.utilities.http import find_available_port as _find_available_port
 from mcp.client.auth.exceptions import OAuthFlowError
 from mcp.client.auth.oauth2 import OAuthContext
@@ -34,6 +35,11 @@ from mcp.types import Tool as MCPToolDef
 
 from testmcpy.auth_debugger import AuthDebugger
 from testmcpy.scrubber import register_secret, register_secrets_from_auth
+
+# Re-exported: these used to live here and are still imported from here.
+from testmcpy.src.mcp_primitives import _AUTH_STATUS_CODES as _AUTH_STATUS_CODES
+from testmcpy.src.mcp_primitives import MCPToolCall as MCPToolCall
+from testmcpy.src.mcp_primitives import _is_auth_failure as _is_auth_failure
 from testmcpy.src.oauth_storage import (
     create_oauth_key_value_store,
     create_oauth_token_storage,
@@ -365,6 +371,19 @@ class MCPConnectionError(MCPError):
     pass
 
 
+def _tool_error_text(result: dict[str, Any]) -> str | None:
+    """Joined text blocks of an ``isError`` tool result, if any."""
+    content = result.get("content")
+    if not isinstance(content, list):
+        return None
+    texts: list[str] = [
+        block["text"]
+        for block in content
+        if isinstance(block, dict) and isinstance(block.get("text"), str)
+    ]
+    return "\n".join(texts) or None
+
+
 async def retry_with_backoff(
     func, *args, max_retries=MAX_RETRIES, timeout=DEFAULT_TIMEOUT, **kwargs
 ):
@@ -433,15 +452,21 @@ class MCPTool:
     input_schema: dict[str, Any]
     output_schema: dict[str, Any] | None = None
     gateway: bool = False  # True if discovered via search_tools gateway
+    # MCP tool annotations (readOnlyHint, destructiveHint, ...) when advertised.
+    annotations: dict[str, Any] | None = None
 
     @classmethod
     def from_mcp_tool(cls, tool: MCPToolDef) -> "MCPTool":
         """Create MCPTool from MCP Tool definition."""
+        annotations = getattr(tool, "annotations", None)
+        if annotations is not None and hasattr(annotations, "model_dump"):
+            annotations = annotations.model_dump(exclude_none=True)
         return cls(
             name=tool.name,
             description=tool.description or "",
             input_schema=tool.inputSchema or {},
             output_schema=getattr(tool, "outputSchema", None),
+            annotations=annotations if isinstance(annotations, dict) else None,
         )
 
     @classmethod
@@ -452,16 +477,10 @@ class MCPTool:
             description=data.get("description", ""),
             input_schema=data.get("inputSchema", {}),
             output_schema=data.get("outputSchema"),
+            annotations=data.get("annotations")
+            if isinstance(data.get("annotations"), dict)
+            else None,
         )
-
-
-@dataclass
-class MCPToolCall:
-    """Represents a tool call to be executed."""
-
-    name: str
-    arguments: dict[str, Any]
-    id: str | None = None
 
 
 @dataclass
@@ -473,6 +492,12 @@ class MCPToolResult:
     is_error: bool = False
     error_message: str | None = None
     tool_name: str | None = None
+    # MCP ``structuredContent`` when the tool returned it.
+    structured_content: Any = None
+    # Why ``is_error`` is set: "tool" (the tool returned isError=true),
+    # "timeout", "auth" (HTTP 401/403 from the server) or "transport"
+    # (connection/protocol failure). None on success.
+    error_kind: str | None = None
 
 
 class _TokenRefreshRequired(Exception):
@@ -1385,6 +1410,7 @@ class MCPClient:
                     f"Tool call '{tool_call.name}' got 401 and token "
                     f"refresh/reconnect failed: {refresh_err}"
                 ),
+                error_kind="auth",
             )
 
         async with self._lifecycle_guard.shared():
@@ -1398,6 +1424,7 @@ class MCPClient:
             content=None,
             is_error=True,
             error_message=f"Tool call '{tool_call.name}' timed out after {timeout}s",
+            error_kind="timeout",
         )
 
     async def _call_tool(
@@ -1426,6 +1453,7 @@ class MCPClient:
                 content=None,
                 is_error=True,
                 error_message="MCP client not initialized. Call initialize() first.",
+                error_kind="transport",
             )
 
         try:
@@ -1471,6 +1499,7 @@ class MCPClient:
                 content=result.content,
                 is_error=result.isError if hasattr(result, "isError") else False,
                 error_message=None,
+                structured_content=getattr(result, "structured_content", None),
             )
 
         except asyncio.TimeoutError:
@@ -1480,6 +1509,25 @@ class MCPClient:
                 content=None,
                 is_error=True,
                 error_message=f"Tool call '{tool_call.name}' timed out after {timeout}s",
+                error_kind="timeout",
+            )
+        except ToolError as e:
+            # The server answered and the tool reported isError=true. Keep the
+            # pre-existing "401 means refresh the token and retry" behaviour.
+            error_str = str(e)
+            if (
+                ("401" in error_str or "Unauthorized" in error_str)
+                and self._token_manager
+                and allow_refresh
+            ):
+                raise _TokenRefreshRequired from e
+            return MCPToolResult(
+                tool_call_id=tool_call.id or "unknown",
+                tool_name=tool_call.name,
+                content=None,
+                is_error=True,
+                error_message=f"Tool call '{tool_call.name}' failed: {str(e)}",
+                error_kind="tool",
             )
         except Exception as e:
             # Check for 401 Unauthorized — attempt token refresh and retry once
@@ -1494,6 +1542,7 @@ class MCPClient:
                 content=None,
                 is_error=True,
                 error_message=f"Tool call '{tool_call.name}' failed: {str(e)}",
+                error_kind="auth" if _is_auth_failure(e) else "transport",
             )
 
     async def batch_call_tools(self, tool_calls: list[MCPToolCall]) -> list[MCPToolResult]:
@@ -1803,6 +1852,9 @@ class StdioMCPClient:
                 tool_name=tool_call.name,
                 content=result.get("content"),
                 is_error=result.get("isError", False),
+                error_message=_tool_error_text(result) if result.get("isError") else None,
+                structured_content=result.get("structuredContent"),
+                error_kind="tool" if result.get("isError") else None,
             )
         except asyncio.TimeoutError:
             return MCPToolResult(
@@ -1811,6 +1863,7 @@ class StdioMCPClient:
                 content=None,
                 is_error=True,
                 error_message=f"Tool call '{tool_call.name}' timed out after {timeout}s",
+                error_kind="timeout",
             )
         except MCPError as e:
             return MCPToolResult(
@@ -1819,6 +1872,7 @@ class StdioMCPClient:
                 content=None,
                 is_error=True,
                 error_message=str(e),
+                error_kind="transport",
             )
 
     async def close(self):

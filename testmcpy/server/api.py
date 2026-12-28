@@ -895,6 +895,12 @@ async def list_models():
 # MCP Tools, Resources, Prompts
 
 
+def _tool_annotations(tool: Any) -> dict[str, Any] | None:
+    """A tool's MCP annotations as a plain dict, or None if not advertised."""
+    annotations = getattr(tool, "annotations", None)
+    return dict(annotations) if isinstance(annotations, dict) else None
+
+
 @app.get("/api/mcp/tools")
 async def list_mcp_tools(profiles: list[str] = Query(default=None)):
     """List all MCP tools with their schemas. Supports optional ?profiles=xxx&profiles=yyy parameters."""
@@ -921,6 +927,10 @@ async def list_mcp_tools(profiles: list[str] = Query(default=None)):
                                     "output_schema": tool.output_schema,
                                     "mcp_source": mcp_name,
                                     "gateway": getattr(tool, "gateway", False),
+                                    # MCP safety hints (readOnlyHint,
+                                    # destructiveHint, ...) or None when the
+                                    # server advertises none.
+                                    "annotations": _tool_annotations(tool),
                                 }
                             )
                 else:
@@ -938,6 +948,10 @@ async def list_mcp_tools(profiles: list[str] = Query(default=None)):
                                     "output_schema": tool.output_schema,
                                     "mcp_source": mcp_name,
                                     "gateway": getattr(tool, "gateway", False),
+                                    # MCP safety hints (readOnlyHint,
+                                    # destructiveHint, ...) or None when the
+                                    # server advertises none.
+                                    "annotations": _tool_annotations(tool),
                                 }
                             )
 

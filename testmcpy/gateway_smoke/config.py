@@ -18,13 +18,16 @@ from urllib.parse import urlsplit
 import yaml
 from testmcpy_oauth_probe.models import SUPPORTED_SPEC_PROFILES
 
+from testmcpy.evals.json_assertions import (
+    Assertion,
+    parse_assertion,
+)
+
 CONFIG_SCHEMA = "testmcpy.io/gateway-smoke/v1"
 REPORT_SCHEMA = "testmcpy.io/gateway-smoke-report/v1"
 
 AUTH_MODES = ("client_credentials", "bearer")
 CLIENT_AUTH_METHODS = ("client_secret_basic", "client_secret_post")
-ASSERTION_OPS = ("equals", "exists", "type", "contains", "min_length")
-JSON_TYPES = ("string", "number", "integer", "boolean", "object", "array", "null")
 
 # A value containing this marker, or a host in a reserved documentation domain,
 # means the checked-in example was run unedited. The lane refuses (BLOCKED) and
@@ -105,13 +108,6 @@ class DiscoveryConfig:
     max_tools: int = 50
     max_bytes: int = 65_536
     required_tools: tuple[RequiredTool, ...] = ()
-
-
-@dataclass(frozen=True)
-class Assertion:
-    path: str
-    op: str
-    expected: Any = None
 
 
 @dataclass(frozen=True)
@@ -383,22 +379,10 @@ def tool_is_write_like(name: str) -> bool:
 
 
 def _assertion(value: Any, path: str) -> Assertion:
-    data = _mapping(value, path)
-    _only(data, {"path", *ASSERTION_OPS}, path)
-    field_path = _string(data.get("path"), f"{path}.path", required=True)
-    assert field_path is not None
-    ops = [op for op in ASSERTION_OPS if op in data]
-    if len(ops) != 1:
-        raise ConfigError(f"{path} needs exactly one of: {', '.join(ASSERTION_OPS)}")
-    op = ops[0]
-    expected = data[op]
-    if op == "exists" and not isinstance(expected, bool):
-        raise ConfigError(f"{path}.exists must be a boolean")
-    if op == "type" and expected not in JSON_TYPES:
-        raise ConfigError(f"{path}.type must be one of: {', '.join(JSON_TYPES)}")
-    if op == "min_length":
-        _int(expected, f"{path}.min_length", minimum=0, maximum=1_000_000)
-    return Assertion(path=field_path, op=op, expected=expected)
+    assertion = parse_assertion(_mapping(value, path), path, ConfigError)
+    if assertion.op == "min_length":
+        _int(assertion.expected, f"{path}.min_length", minimum=0, maximum=1_000_000)
+    return assertion
 
 
 def _fixture(value: Any) -> FixtureConfig | None:
