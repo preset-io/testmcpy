@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useNavigate, useLocation } from 'react-router-dom'
 import { useConfirm } from '../components/ConfirmDialog'
 import { useNotification } from '../components/NotificationProvider'
 import {
@@ -27,6 +28,8 @@ import {
   Server,
   Search,
   Zap,
+  Wrench,
+  Code2,
 } from 'lucide-react'
 import Editor from '@monaco-editor/react'
 import Wizard from '../components/Wizard'
@@ -34,6 +37,10 @@ import BenchmarkModal from '../components/BenchmarkModal'
 import Badge from '../components/Badge'
 import TestStatusIndicator from '../components/TestStatusIndicator'
 import TestResultPanel from '../components/TestResultPanel'
+import ToolContractEditor from '../components/ToolContractEditor'
+import StatusCounts from '../components/StatusCounts'
+import { summarizeResults } from '../utils/resultStatus'
+import { TOOL_CONTRACT_TEMPLATE } from '../utils/toolContractYaml'
 import { useKeyboardShortcuts, useAnnounce } from '../hooks/useKeyboardShortcuts'
 import { useTestRun } from '../contexts/TestRunContext'
 import { useEditorTheme } from '../hooks/useEditorTheme'
@@ -476,6 +483,15 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
   const [showBench, setShowBench] = useState(false)
   const [fileContent, setFileContent] = useState('')
   const [editMode, setEditMode] = useState(false)
+  // 'yaml' (Monaco) or 'form' (structured editor for tool-contract tests).
+  const [viewMode, setViewMode] = useState(() =>
+    localStorage.getItem('testManagerViewMode') === 'form' ? 'form' : 'yaml')
+  // False while the form holds edits it cannot write to YAML yet (invalid
+  // field, pending comment-loss decision): Save and view switching wait.
+  const [formValid, setFormValid] = useState(true)
+  // Bumped to discard form drafts (Cancel, file switch).
+  const [formResetKey, setFormResetKey] = useState(0)
+  const [newFileTemplate, setNewFileTemplate] = useState('llm')
   const [newFileName, setNewFileName] = useState('')
   const [showNewFileDialog, setShowNewFileDialog] = useState(false)
   const [testLocations, setTestLocations] = useState([])
@@ -651,19 +667,20 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
       saveTestFile()
       announce('File saved')
     }
-  }, [editMode, selectedFile])
+  }, [editMode, selectedFile, fileContent, formValid])
 
   const handleEscapeShortcut = useCallback((e) => {
     if (showNewFileDialog) {
       e.preventDefault()
       setShowNewFileDialog(false)
       setNewFileName('')
-    } else if (editMode) {
+    } else if (editMode && viewMode !== 'form') {
+      // In the form view Escape is left to the focused field. In the YAML
+      // view it leaves edit mode, asking first when there are unsaved edits.
       e.preventDefault()
-      setEditMode(false)
-      setFileContent(selectedFile?.content || '')
+      discardEdits()
     }
-  }, [showNewFileDialog, editMode, selectedFile])
+  }, [showNewFileDialog, editMode, selectedFile, viewMode, fileContent, formValid])
 
   // Register keyboard shortcuts
   useKeyboardShortcuts({
@@ -1117,6 +1134,66 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
     contextRunSingleTest(testName, testFile, selectedFile.path, llmConfig, selectedMcpProfile, selectedLlmProfile)
   }
 
+  // ── Unsaved-changes guard ──────────────────────────────────────────────
+  // Unsaved YAML edits, or form drafts not yet valid enough to be written to
+  // the YAML, must never be dropped by navigation. Every path that would
+  // leave them asks first; dismissing the dialog keeps all inputs as they are.
+  const hasUnsavedChanges = !!(selectedFile && editMode && (fileContent !== selectedFile.content || !formValid))
+  const confirmDiscard = async (action = 'continue') => {
+    if (!hasUnsavedChanges) return true
+    return confirmAction({
+      title: 'Unsaved changes',
+      message: !formValid
+        ? `The form has unsaved edits, some still invalid. Discard them and ${action}? Choose Cancel to keep editing.`
+        : `You have unsaved changes. Discard them and ${action}? Choose Cancel to keep editing.`,
+      confirmLabel: 'Discard changes',
+    })
+  }
+  const discardEdits = async () => {
+    if (!(await confirmDiscard('leave edit mode'))) return
+    setEditMode(false)
+    setFileContent(selectedFile?.content || '')
+    setFormValid(true)
+    setFormResetKey((k) => k + 1)
+  }
+  const openTestFile = async (relativePath) => {
+    const current = selectedFile?.relative_path || selectedFile?.filename
+    if (current === relativePath) return
+    if (!(await confirmDiscard('open another file'))) return
+    loadTestFile(relativePath)
+  }
+
+  // Leaving the page (reload, closing the tab, following an in-app link).
+  const navigate = useNavigate()
+  const location = useLocation()
+  useEffect(() => {
+    if (!hasUnsavedChanges) return undefined
+    const onBeforeUnload = (e) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    // In-app links: capture the click before the router sees it.
+    const onClick = (e) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      const link = e.target.closest?.('a[href]')
+      if (!link || link.target === '_blank') return
+      const url = new URL(link.href, window.location.href)
+      if (url.origin !== window.location.origin) return
+      if (url.pathname === location.pathname) return
+      e.preventDefault()
+      e.stopPropagation()
+      confirmDiscard('leave this page').then((ok) => {
+        if (ok) navigate(url.pathname + url.search + url.hash)
+      })
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    document.addEventListener('click', onClick, true)
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      document.removeEventListener('click', onClick, true)
+    }
+  }, [hasUnsavedChanges, formValid, location.pathname])
+
   const loadTestFiles = async () => {
     try {
       const res = await fetch('/api/tests')
@@ -1158,6 +1235,8 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
       setSelectedFile({...data, relative_path: relativePath})
       setFileContent(data.content)
       setEditMode(false)
+      setFormValid(true)
+      setFormResetKey((k) => k + 1)
       setTestResults(null)
       // Save to localStorage so it persists on reload
       localStorage.setItem('selectedTestFile', relativePath)
@@ -1172,6 +1251,10 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
 
   const saveTestFile = async () => {
     if (!selectedFile) return
+    if (!formValid) {
+      notifyError('Fix the highlighted fields in the form before saving')
+      return
+    }
 
     try {
       const pathToUse = selectedFile.relative_path || selectedFile.filename
@@ -1207,7 +1290,7 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
   const createTestFile = async () => {
     if (!newFileName.trim()) return
 
-    const defaultContent = `version: "1.0"
+    const llmContent = `version: "1.0"
 tests:
   - name: example_test
     prompt: "Your test prompt here"
@@ -1217,6 +1300,7 @@ tests:
         args:
           tool_name: "your_tool_name"
 `
+    const defaultContent = newFileTemplate === 'tool_contract' ? TOOL_CONTRACT_TEMPLATE : llmContent
 
     try {
       await fetch('/api/tests', {
@@ -1231,6 +1315,11 @@ tests:
       })
       setShowNewFileDialog(false)
       setNewFileName('')
+      if (newFileTemplate === 'tool_contract') {
+        setViewMode('form')
+        localStorage.setItem('testManagerViewMode', 'form')
+      }
+      setNewFileTemplate('llm')
       loadTestFiles()
     } catch (error) {
       console.error('Failed to create test file:', error)
@@ -1432,6 +1521,15 @@ tests:
                 className="input w-full text-sm"
                 autoFocus
               />
+              <select
+                aria-label="New file template"
+                value={newFileTemplate}
+                onChange={(e) => setNewFileTemplate(e.target.value)}
+                className="input w-full text-sm"
+              >
+                <option value="llm">LLM test (prompt + evaluators)</option>
+                <option value="tool_contract">Tool contract test (direct tool call, no LLM)</option>
+              </select>
               <div className="flex gap-2">
                 <button
                   onClick={createTestFile}
@@ -1467,7 +1565,7 @@ tests:
                   ? 'bg-surface border-l-2 border-l-primary'
                   : 'hover:bg-surface border-l-2 border-l-transparent'
               }`}
-              onClick={() => loadTestFile(file.relative_path)}
+              onClick={() => openTestFile(file.relative_path)}
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3 flex-1 min-w-0">
@@ -1550,7 +1648,7 @@ tests:
                       ? 'bg-surface border-l-2 border-l-primary'
                       : 'hover:bg-surface border-l-2 border-l-transparent'
                   }`}
-                  onClick={() => loadTestFile(file.relative_path)}
+                  onClick={() => openTestFile(file.relative_path)}
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3 flex-1 min-w-0">
@@ -1628,8 +1726,7 @@ tests:
                 onClose={async () => {
                   // Confirm before discarding unsaved edits — closing the tab
                   // shouldn't silently lose user work.
-                  const dirty = editMode && fileContent !== selectedFile.content
-                  if (dirty && !(await confirmAction({ title: 'Unsaved changes', message: 'You have unsaved changes. Close anyway?', confirmLabel: 'Close anyway' }))) {
+                  if (!(await confirmDiscard('close this file'))) {
                     return
                   }
                   setSelectedFile(null)
@@ -1638,35 +1735,55 @@ tests:
                   localStorage.removeItem('selectedTestFile')
                 }}
                 rightSlot={
-                  editMode ? (
-                    <>
+                  <>
+                    <div className="inline-flex rounded-md border border-border overflow-hidden mr-1" role="group" aria-label="Editor view">
+                      {[['yaml', 'YAML', Code2], ['form', 'Tool contract form', Wrench]].map(([mode, label, Icon]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          aria-pressed={viewMode === mode}
+                          disabled={viewMode !== mode && !formValid}
+                          title={viewMode !== mode && !formValid ? 'Fix the highlighted form fields first' : `Show the ${label} view`}
+                          onClick={() => {
+                            setViewMode(mode)
+                            localStorage.setItem('testManagerViewMode', mode)
+                          }}
+                          className={`px-2.5 py-1 text-xs flex items-center gap-1 ${viewMode === mode ? 'bg-primary/15 text-primary' : 'text-text-secondary hover:bg-surface-hover'}`}
+                        >
+                          <Icon size={13} />
+                          <span>{mode === 'yaml' ? 'YAML' : 'Form'}</span>
+                        </button>
+                      ))}
+                    </div>
+                    {editMode ? (
+                      <>
+                        <button
+                          onClick={discardEdits}
+                          className="btn btn-ghost text-sm"
+                        >
+                          <X size={16} />
+                          <span>Cancel</span>
+                        </button>
+                        <button
+                          onClick={saveTestFile}
+                          disabled={!formValid}
+                          title={formValid ? 'Save changes' : 'Fix the highlighted form fields first'}
+                          className="btn btn-primary text-sm"
+                        >
+                          <Save size={16} />
+                          <span>Save Changes</span>
+                        </button>
+                      </>
+                    ) : (
                       <button
-                        onClick={() => {
-                          setEditMode(false)
-                          setFileContent(selectedFile.content)
-                        }}
+                        onClick={() => setEditMode(true)}
                         className="btn btn-ghost text-sm"
                       >
-                        <X size={16} />
-                        <span>Cancel</span>
+                        <Edit size={16} />
+                        <span>Edit</span>
                       </button>
-                      <button
-                        onClick={saveTestFile}
-                        className="btn btn-primary text-sm"
-                      >
-                        <Save size={16} />
-                        <span>Save Changes</span>
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      onClick={() => setEditMode(true)}
-                      className="btn btn-ghost text-sm"
-                    >
-                      <Edit size={16} />
-                      <span>Edit</span>
-                    </button>
-                  )
+                    )}
+                  </>
                 }
               />
 
@@ -1785,6 +1902,34 @@ tests:
                   editMode ? 'border-warning/60' : 'border-transparent'
                 }`}
               >
+                {viewMode === 'form' ? (
+                <div className="flex-1 min-h-0">
+                  <ToolContractEditor
+                    key={`${selectedFile.relative_path || selectedFile.filename}:${formResetKey}`}
+                    content={fileContent}
+                    editable={editMode}
+                    onChange={(value) => setFileContent(value)}
+                    onRequestEdit={() => setEditMode(true)}
+                    onValidityChange={setFormValid}
+                    onRunTest={(name) => runSingleTest(name)}
+                    runDisabledReason={
+                      running
+                        ? 'A run is in progress'
+                        : editMode && fileContent !== selectedFile.content
+                          ? 'Save first: runs use the saved file'
+                          : null
+                    }
+                    results={
+                      activeTestFile === (selectedFile.relative_path || selectedFile.filename)
+                        ? testResults?.results
+                        : null
+                    }
+                    resultStale={editMode && fileContent !== selectedFile.content}
+                    mcpProfile={selectedMcpProfile}
+                    confirmAction={confirmAction}
+                  />
+                </div>
+                ) : (
                 <div className="flex-1 min-h-0">
                   <Editor
                     height="100%"
@@ -1807,10 +1952,11 @@ tests:
                     }}
                   />
                 </div>
+                )}
                 <EditorStatusBar
                   line={editorCursor.line}
                   column={editorCursor.column}
-                  language="YAML"
+                  language={viewMode === 'form' ? 'Form (YAML)' : 'YAML'}
                   editMode={editMode}
                   dirty={editMode && fileContent !== selectedFile.content}
                   wordWrap={editorWordWrap}
@@ -1874,11 +2020,16 @@ tests:
                         >
                           <CheckCircle size={12} />
                           <span>Results</span>
-                          <span className={`px-1.5 py-0.5 rounded text-[10px] ${
-                            displayResults.summary.failed > 0 ? 'bg-red-500/20 text-red-400' : 'bg-green-500/20 text-green-400'
-                          }`}>
-                            {displayResults.summary.passed}/{displayResults.summary.total}
-                          </span>
+                          {(() => {
+                            const counts = summarizeResults(displayResults.results, displayResults.summary)
+                            return (
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                counts.PASS < counts.total ? 'bg-red-500/20 text-red-400' : 'bg-green-500/20 text-green-400'
+                              }`}>
+                                {counts.PASS}/{counts.total}
+                              </span>
+                            )
+                          })()}
                         </button>
                       )
                     })()}
@@ -2180,8 +2331,11 @@ tests:
                                                     {/* Summary strip */}
                                                     <div className="flex items-center gap-4 text-xs text-text-tertiary mb-3 pb-2 border-b border-border/50">
                                                       <span className="font-medium text-text-secondary">{new Date(run.timestamp).toLocaleString()}</span>
-                                                      <span><span className="text-green-400 font-semibold">{details.summary?.passed ?? run.passed}</span> passed</span>
-                                                      <span><span className="text-red-400 font-semibold">{details.summary?.failed ?? (run.total - run.passed)}</span> failed</span>
+                                                      <StatusCounts
+                                                        compact
+                                                        results={details.results}
+                                                        summary={details.summary || { passed: run.passed, total: run.total }}
+                                                      />
                                                       {(() => {
                                                         const cost = details.summary?.total_cost ?? details.summary?.total_cost_usd ?? details.metadata?.total_cost ?? 0
                                                         return cost > 0 ? <span className="font-mono">${cost.toFixed(4)}</span> : null
@@ -2241,16 +2395,7 @@ tests:
                             </div>
                           )}
                           <div className="px-4 py-2 bg-surface-elevated/50 flex items-center gap-6 text-xs border-b border-border/50">
-                            <div className="flex items-center gap-2">
-                              <div className="w-2 h-2 rounded-full bg-green-500" />
-                              <span className="text-text-tertiary">Passed:</span>
-                              <span className="font-semibold text-green-400">{displayResults.summary.passed}</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <div className="w-2 h-2 rounded-full bg-red-500" />
-                              <span className="text-text-tertiary">Failed:</span>
-                              <span className="font-semibold text-red-400">{displayResults.summary.failed}</span>
-                            </div>
+                            <StatusCounts results={displayResults.results} summary={displayResults.summary} />
                             {(() => {
                               const cost = displayResults.summary?.total_cost ?? displayResults.summary?.total_cost_usd ?? displayResults.metadata?.total_cost ?? 0
                               return cost > 0 ? <div className="flex items-center gap-2"><span className="text-text-tertiary">Cost:</span><span className="font-mono text-text-secondary">${cost.toFixed(4)}</span></div> : null
@@ -2429,7 +2574,7 @@ tests:
               })
               setShowTestWizard(false)
               loadTestFiles()
-              loadTestFile(filename)
+              openTestFile(filename)
             } catch (error) {
               console.error('Failed to create test file:', error)
               notifyError('Failed to create test file')

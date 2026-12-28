@@ -31,8 +31,9 @@ from testmcpy_oauth_probe.oauth import acquire_token
 from testmcpy_oauth_probe.secrets import SecretRegistry, safe_url
 from testmcpy_oauth_probe.transport import HttpTransport, HttpxTransport, TransportError
 
+from testmcpy.evals.json_assertions import evaluate_assertion
 from testmcpy.gateway_smoke.client import McpProtocolError, McpSession, tool_payload
-from testmcpy.gateway_smoke.config import Assertion, SmokeConfig, identity_hint
+from testmcpy.gateway_smoke.config import SmokeConfig, identity_hint
 from testmcpy.gateway_smoke.limits import LimitedTransport, LimitExceeded
 from testmcpy.gateway_smoke.models import Check, SmokeReport, Status, Step
 
@@ -44,7 +45,6 @@ STEP_IDS = (
     ("fixture_read", "Approved fixture read"),
 )
 _URL_RE = re.compile(r"https?://[^\s\"'<>)\]]+")
-_MISSING = object()
 _PROBE_STATUS = {
     ProbeStatus.PASS: Status.PASS,
     ProbeStatus.WARN: Status.PASS,
@@ -527,76 +527,6 @@ async def _step_discovery(config: SmokeConfig, transport: LimitedTransport, run:
             )
         )
     step.duration_ms = _ms(began)
-
-
-def _walk(payload: Any, path: str) -> Any:
-    node = payload
-    for part in path.split("."):
-        if isinstance(node, Mapping) and part in node:
-            node = node[part]
-        elif isinstance(node, list) and part.isdigit() and int(part) < len(node):
-            node = node[int(part)]
-        else:
-            return _MISSING
-    return node
-
-
-def _json_type(value: Any) -> str:
-    if value is None:
-        return "null"
-    if isinstance(value, bool):
-        return "boolean"
-    if isinstance(value, int):
-        return "integer"
-    if isinstance(value, float):
-        return "number"
-    if isinstance(value, str):
-        return "string"
-    if isinstance(value, list):
-        return "array"
-    return "object"
-
-
-def _same(actual: Any, expected: Any) -> bool:
-    numeric = (int, float)
-    if (
-        isinstance(actual, numeric)
-        and isinstance(expected, numeric)
-        and not isinstance(actual, bool)
-        and not isinstance(expected, bool)
-    ):
-        return bool(actual == expected)
-    return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
-
-
-def evaluate_assertion(payload: Any, assertion: Assertion) -> tuple[bool, str, dict[str, Any]]:
-    actual = _walk(payload, assertion.path)
-    present = actual is not _MISSING
-    evidence: dict[str, Any] = {"path": assertion.path, "op": assertion.op, "present": present}
-    op, expected = assertion.op, assertion.expected
-    if op == "exists":
-        ok = present == expected
-        return ok, f"{assertion.path} exists={present}; expected {expected}", evidence
-    if not present:
-        return False, f"{assertion.path} is absent", evidence
-    evidence["actual_type"] = _json_type(actual)
-    if op == "type":
-        ok = _json_type(actual) == expected or (
-            expected == "number" and _json_type(actual) == "integer"
-        )
-    elif op == "equals":
-        ok = _same(actual, expected)
-    elif op == "contains":
-        if isinstance(actual, list):
-            ok = any(_same(item, expected) for item in actual)
-        else:
-            ok = isinstance(actual, str) and isinstance(expected, str) and expected in actual
-    else:  # min_length
-        ok = isinstance(actual, (list, str, dict)) and len(actual) >= int(expected)
-    if not ok:
-        evidence["actual"] = _snippet(actual)
-        evidence["expected"] = _snippet(expected)
-    return ok, f"{assertion.path} {op} {'matched' if ok else 'did not match'}", evidence
 
 
 async def _step_fixture(config: SmokeConfig, transport: LimitedTransport, run: _Run) -> None:
