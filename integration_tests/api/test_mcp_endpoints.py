@@ -43,6 +43,21 @@ class TestListMCPTools:
             for tool in tools:
                 assert "input_schema" in tool
 
+    def test_tools_expose_annotations_or_none(self, client, mock_mcp_client):
+        """Safety hints reach the UI; tools without them report None, not a guess."""
+        mock_mcp_client.list_tools.return_value[1].annotations = {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+        }
+        mock_mcp_client.list_tools.return_value[0].annotations = None
+        with patch(
+            "testmcpy.server.api.get_mcp_client_for_server",
+            return_value=mock_mcp_client,
+        ):
+            tools = client.get("/api/mcp/tools", params={"profiles": "test:Test MCP"}).json()
+        assert tools[0]["annotations"] is None
+        assert tools[1]["annotations"] == {"readOnlyHint": False, "destructiveHint": True}
+
     def test_tools_connection_error_returns_503(self, client):
         async def fail_connect(*args, **kwargs):
             raise ConnectionError("Connection refused")
