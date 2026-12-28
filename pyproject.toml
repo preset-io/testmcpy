@@ -104,7 +104,7 @@ testmcpy = [
 
 [project]
 name = "testmcpy"
-version = "0.11.22"
+version = "0.11.23"
 description = "A comprehensive testing framework for validating LLM tool calling capabilities with MCP services"
 authors = [{name = "Amin Ghadersohi"}]
 license = "Apache-2.0"
@@ -137,17 +137,17 @@ dependencies = [
     # persistent storage) and its storage adapter implements the 3.4.18
     # `get_stored_token` contract, so 3.4.18 is the floor.
     # Upper bound <4: fastmcp 4.x requires mcp>=2 (and 4.2+ drops Python
-    # 3.10), which is outside the mcp<2 window shared with
-    # claude-agent-sdk / openai-agents / google-adk below. fastmcp 3.x keeps
-    # mcp>=1.24,<2, so the resolver still picks one coherent mcp version.
+    # 3.10), outside the mcp<2 bound below and openai-agents 0.17.x's
+    # mcp<2 (server/sdk/all extras). fastmcp 3.x keeps mcp>=1.24,<2, so the
+    # resolver still picks one coherent mcp version.
     # unit_tests/test_fastmcp_dependency_floor.py guards both bounds; re-run
     # the agentic smoke test in CI (.github/workflows/ci.yml ::
     # docker-claude-cli) when changing them.
     "fastmcp>=3.4.18,<4.0.0",
     # testmcpy/src/oauth_storage.py keeps OAuth tokens in an encrypted
     # key_value DiskStore and imports cryptography directly. fastmcp 2.x
-    # pulled both in transitively (py-key-value-aio[disk]); fastmcp 3.x only
-    # requests the [filetree,keyring,memory] extras, so declare them here.
+    # installed the [disk] extra (diskcache); fastmcp 3.x only requests
+    # [filetree,keyring,memory], so declare what we import here.
     # Same major line as fastmcp 3.x (>=0.4.4,<0.5.0) so the resolver keeps
     # a single py-key-value-aio.
     "py-key-value-aio[disk]>=0.4.4,<0.5.0",

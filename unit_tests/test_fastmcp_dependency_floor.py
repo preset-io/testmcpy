@@ -3,8 +3,8 @@
 fastmcp < 3.2.0 is affected by GHSA-vv7q-7jx5-f767, GHSA-rww4-4w9c-7733 and
 GHSA-m8x7-r2rg-vh5g; 3.0.0-3.4.9 by GHSA-7xgj-8392-5q4r; and 3.4.17/3.4.18
 harden the OAuth client's stored-token refresh that testmcpy's storage adapter
-implements. fastmcp 4.x moves to mcp>=2, outside the mcp<2 window shared with
-the agent SDKs. These assertions keep every install path inside that window and
+implements. fastmcp 4.x moves to mcp>=2, outside testmcpy's mcp<2 bound and
+openai-agents 0.17.x's. These assertions keep every install path inside that window and
 keep the storage backend's own dependencies declared (fastmcp 3.x stopped
 pulling them in transitively).
 """
@@ -67,7 +67,7 @@ def test_fastmcp_is_only_declared_once():
 
 def test_mcp_window_still_matches_fastmcp_3():
     mcp_spec = _requirement("mcp", _project()["dependencies"]).specifier
-    # fastmcp 3.4.x requires mcp>=1.24.0,<2.0; claude-agent-sdk 0.2.x needs >=1.23.
+    # fastmcp 3.4.x requires mcp>=1.24.0,<2.0; openai-agents 0.17.x needs <2.
     assert Version("1.24.0") in mcp_spec
     assert Version("2.0.0") not in mcp_spec
 

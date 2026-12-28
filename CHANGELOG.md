@@ -56,6 +56,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   producer and gateway work live in `qualification/native-tools/`. `tiktoken` joins
   the `dev` extra (the harness falls back to a labelled bytes/4 estimate without it).
 
+### Security
+- `fastmcp` moves from `>=2.14.5,<3.0.0` to `>=3.4.18,<4.0.0`. Releases before
+  3.2.0 are affected by GHSA-vv7q-7jx5-f767 (OpenAPI provider SSRF and path
+  traversal), GHSA-rww4-4w9c-7733 (OAuth proxy consent) and GHSA-m8x7-r2rg-vh5g
+  (Gemini CLI installer command injection); 3.0.0-3.4.9 by GHSA-7xgj-8392-5q4r.
+  3.4.17 and 3.4.18 make the OAuth client send a saved refresh token only to the
+  token endpoint that issued it. `requirements.txt` gets the same floor (it was
+  `fastmcp>=2.12.3`). fastmcp 4.x stays out of range: it needs `mcp>=2`, which
+  `openai-agents` 0.17.x (the `server`/`sdk`/`all` extras) and testmcpy's own
+  `mcp<2` bound do not accept, and 4.2+ drops Python 3.10.
+- The encrypted OAuth cache implements fastmcp 3.4.18's stored-token contract:
+  saved logins still reload after a restart, and each token records the token
+  endpoint and client that issued it, so the fastmcp refresh check applies to
+  testmcpy's persistent storage too. Tokens saved by earlier versions still
+  load, but carry no issuer record, so they are not refreshed: once such an
+  access token expires, log in again.
+
+### Dependencies
+- `py-key-value-aio[disk]>=0.4.4,<0.5.0` and `cryptography>=44.0.1` are now direct
+  dependencies. The OAuth cache imports both. fastmcp 2.x installed the `disk`
+  extra and fastmcp 3.x does not; `cryptography` still arrives through authlib
+  but is declared because testmcpy imports it. `diskcache` (via the `disk`
+  extra) is still installed, as before; GHSA-w8v5-vhqr-4h9v (pickle deserialization for anyone who can write
+  the cache directory) has no fixed release, and the cache directory stays
+  `0700`.
+
 ## [0.11.22] - 2026-10-08
 
 ### Fixed
