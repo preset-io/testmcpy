@@ -72,7 +72,7 @@ function ThemeSwitcher({ collapsed, compactClassName }) {
           key={value}
           onClick={() => setTheme(value)}
           aria-pressed={theme === value}
-          className={`flex-1 flex items-center justify-center gap-1 px-1.5 py-1.5 min-h-[44px] md:min-h-0 rounded-md text-[11px] font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+          className={`flex-1 flex items-center justify-center gap-1 px-1.5 py-1.5 min-h-[44px] md:min-h-0 coarse-touch rounded-md text-[11px] font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
             theme === value
               ? 'bg-primary text-white shadow-sm'
               : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover'
@@ -129,7 +129,19 @@ function AppContent() {
   // When the drawer opens, move focus into it; Escape closes it.
   useEffect(() => {
     if (!mobileMenuOpen) return
-    drawerCloseRef.current?.focus()
+    // Child controls inherit the drawer's visibility through their own
+    // transitions, so they may be unfocusable for a frame or two; retry
+    // briefly until focus lands.
+    let frame = 0
+    let raf = 0
+    const focusClose = () => {
+      const target = drawerCloseRef.current
+      target?.focus()
+      if (target && document.activeElement !== target && frame++ < 30) {
+        raf = requestAnimationFrame(focusClose)
+      }
+    }
+    focusClose()
     const onKey = (e) => {
       if (e.key === 'Escape') {
         e.preventDefault()
@@ -153,7 +165,10 @@ function AppContent() {
       }
     }
     document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
+    return () => {
+      cancelAnimationFrame(raf)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [mobileMenuOpen, closeMobileMenu])
 
   // Close mobile drawer on resize to desktop
@@ -484,8 +499,12 @@ function AppContent() {
             fixed inset-y-0 left-0 z-40 w-64
             md:relative md:z-auto
             ${sidebarOpen ? 'md:w-56' : 'md:w-16'}
-            transform transition-all duration-300 ease-in-out
-            ${mobileMenuOpen ? 'translate-x-0 visible' : '-translate-x-full invisible'}
+            transform duration-300 ease-in-out
+            ${mobileMenuOpen
+              // Opening: visible at once so focus can move into the drawer.
+              ? 'translate-x-0 visible transition-[transform,width]'
+              // Closing: stay visible while sliding out, then hide.
+              : '-translate-x-full invisible transition-[transform,width,visibility]'}
             md:translate-x-0 md:visible
             sidebar-bg border-r border-border flex flex-col shadow-medium
           `}
@@ -562,7 +581,7 @@ function AppContent() {
                   aria-label={showLabels ? undefined : item.label}
                   title={showLabels ? undefined : item.label}
                   className={({ isActive }) =>
-                    `flex items-center gap-3 px-3 py-2 min-h-[44px] md:min-h-0 rounded-lg transition-all duration-200 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                    `flex items-center gap-3 px-3 py-2 min-h-[44px] md:min-h-0 coarse-touch rounded-lg transition-all duration-200 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                       isActive
                         ? 'bg-primary text-white shadow-sm shadow-primary/25'
                         : 'hover:bg-surface-hover text-text-secondary hover:text-text-primary'
@@ -589,7 +608,7 @@ function AppContent() {
               aria-label={`${mcpStatusText}. Change MCP profile`}
               title={showLabels ? undefined : mcpStatusText}
               aria-current={location.pathname === '/mcp-profiles' ? 'page' : undefined}
-              className={`w-full min-h-[44px] md:min-h-0 rounded-lg transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+              className={`w-full min-h-[44px] md:min-h-0 coarse-touch rounded-lg transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                 location.pathname === '/mcp-profiles'
                   ? 'bg-primary/10 border border-primary/40 shadow-glow-primary'
                   : selectedProfiles.length > 0
@@ -631,7 +650,7 @@ function AppContent() {
               aria-label={`LLM: ${llmDisplay.providerName}${llmDisplay.profileName ? `, ${llmDisplay.profileName}` : ''}. Change LLM profile`}
               title={showLabels ? undefined : `LLM: ${llmDisplay.providerName}`}
               aria-current={location.pathname === '/llm-profiles' ? 'page' : undefined}
-              className={`w-full min-h-[44px] md:min-h-0 rounded-lg transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+              className={`w-full min-h-[44px] md:min-h-0 coarse-touch rounded-lg transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                 location.pathname === '/llm-profiles'
                   ? 'bg-primary/10 border border-primary/40 shadow-glow-primary'
                   : 'bg-surface border border-border hover:bg-surface-hover hover:border-border-subtle'
