@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { BrowserRouter as Router, Routes, Route, NavLink, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import {
   Package,
@@ -40,7 +40,7 @@ import { NotificationProvider } from './components/NotificationProvider'
 import CommandPalette from './components/CommandPalette'
 import BackgroundRunsIndicator from './components/BackgroundRunsIndicator'
 
-function ThemeSwitcher({ collapsed }) {
+function ThemeSwitcher({ collapsed, compactClassName }) {
   const { theme, setTheme } = useTheme()
 
   const options = [
@@ -56,8 +56,9 @@ function ThemeSwitcher({ collapsed }) {
     return (
       <button
         onClick={() => setTheme(next[theme])}
-        className="w-full flex items-center justify-center p-2 rounded-lg hover:bg-surface-hover transition-all duration-200 text-text-secondary hover:text-text-primary"
+        className={`${compactClassName || 'w-full'} flex items-center justify-center p-2 rounded-lg hover:bg-surface-hover transition-all duration-200 text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
         title={`Theme: ${theme}`}
+        aria-label={`Theme: ${theme}. Switch to ${next[theme]}`}
       >
         <CurrentIcon size={16} />
       </button>
@@ -65,12 +66,13 @@ function ThemeSwitcher({ collapsed }) {
   }
 
   return (
-    <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-background-subtle border border-border">
+    <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-background-subtle border border-border" role="group" aria-label="Theme">
       {options.map(({ value, icon: Icon, label }) => (
         <button
           key={value}
           onClick={() => setTheme(value)}
-          className={`flex-1 flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-md text-[11px] font-medium transition-all duration-200 ${
+          aria-pressed={theme === value}
+          className={`flex-1 flex items-center justify-center gap-1 px-1.5 py-1.5 min-h-[44px] md:min-h-0 rounded-md text-[11px] font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
             theme === value
               ? 'bg-primary text-white shadow-sm'
               : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover'
@@ -98,16 +100,69 @@ function AppContent() {
   const [appVersion, setAppVersion] = useState('v0.0.0')
   const navigate = useNavigate()
   const location = useLocation()
+  const menuButtonRef = useRef(null)
+  const drawerRef = useRef(null)
+  const drawerCloseRef = useRef(null)
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? !window.matchMedia('(min-width: 768px)').matches
+      : false
+  )
+
+  // Close the drawer and, if focus was inside it, hand focus back to the
+  // control that opened it so keyboard and screen-reader users keep their
+  // place.
+  const closeMobileMenu = useCallback(() => {
+    setMobileMenuOpen(false)
+    const active = document.activeElement
+    if (drawerRef.current && active && drawerRef.current.contains(active)) {
+      // Wait for the drawer to become hidden before moving focus.
+      requestAnimationFrame(() => menuButtonRef.current?.focus())
+    }
+  }, [])
 
   // Close mobile drawer on route change
   useEffect(() => {
-    setMobileMenuOpen(false)
-  }, [location.pathname])
+    closeMobileMenu()
+  }, [location.pathname, closeMobileMenu])
+
+  // When the drawer opens, move focus into it; Escape closes it.
+  useEffect(() => {
+    if (!mobileMenuOpen) return
+    drawerCloseRef.current?.focus()
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        closeMobileMenu()
+        return
+      }
+      if (e.key !== 'Tab' || !drawerRef.current) return
+      // Keep Tab inside the open drawer (it is modal on small screens).
+      const focusable = drawerRef.current.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+      if (!focusable.length) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [mobileMenuOpen, closeMobileMenu])
 
   // Close mobile drawer on resize to desktop
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 768px)')
     const handler = () => {
+      // Rotation/resize across the breakpoint keeps all app state (selected
+      // server, LLM profile, route); only the drawer chrome changes.
+      setIsMobile(!mq.matches)
       if (mq.matches) {
         setMobileMenuOpen(false)
       }
@@ -306,6 +361,29 @@ function AppContent() {
     }
   }
 
+  // Selection keys are "<profileId>:<serverName>"; split on the first colon
+  // only so server names containing ":" still resolve.
+  const findSelectedServer = (key) => {
+    if (typeof key !== 'string') return null
+    const sep = key.indexOf(':')
+    if (sep < 0) return null
+    const profileId = key.slice(0, sep)
+    const mcpName = key.slice(sep + 1)
+    const profile = profiles.find(p => p.id === profileId)
+    const mcp = profile?.mcps?.find(m => m.name === mcpName)
+    return profile && mcp ? { profile, mcp } : null
+  }
+
+  // Clear a single saved selection that no longer matches a loaded profile.
+  useEffect(() => {
+    if (profiles.length === 0 || selectedProfiles.length !== 1) return
+    if (!findSelectedServer(selectedProfiles[0])) {
+      console.warn('Invalid profile selection, clearing:', selectedProfiles[0])
+      localStorage.removeItem('selectedMCPProfiles')
+      setSelectedProfiles([])
+    }
+  }, [profiles, selectedProfiles]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const getSelectedMCPDisplay = () => {
     if (selectedProfiles.length === 0) {
       return { profile: 'No MCP Selected', server: 'Click to configure' }
@@ -317,21 +395,11 @@ function AppContent() {
     }
 
     if (selectedProfiles.length === 1) {
-      const [profileId, mcpName] = selectedProfiles[0].split(':')
-      console.log('Looking for profile:', profileId, 'server:', mcpName)
-      console.log('Available profiles:', profiles.map(p => ({ id: p.id, name: p.name })))
-
-      const profile = profiles.find(p => p.id === profileId)
-      if (profile) {
-        const mcp = profile.mcps.find(m => m.name === mcpName)
-        if (mcp) {
-          return { profile: profile.name, server: mcp.name }
-        }
+      const match = findSelectedServer(selectedProfiles[0])
+      if (match) {
+        return { profile: match.profile.name, server: match.mcp.name }
       }
-      // Fallback if profile/server not found - clear invalid selection
-      console.warn('Invalid profile selection, clearing:', selectedProfiles[0])
-      localStorage.removeItem('selectedMCPProfiles')
-      setSelectedProfiles([])
+      // Invalid selection is cleared by the effect below (not during render)
       return { profile: 'No MCP Selected', server: 'Click to configure' }
     }
 
@@ -363,6 +431,14 @@ function AppContent() {
 
   // On mobile, sidebar always shows labels (acts as expanded drawer)
   const showLabels = sidebarOpen || mobileMenuOpen
+  // The closed mobile drawer is off-screen; hide it from tab order and
+  // assistive tech until opened.
+  const drawerHidden = isMobile && !mobileMenuOpen
+  const mcpDisplay = getSelectedMCPDisplay()
+  const llmDisplay = getSelectedLLMDisplay()
+  const mcpStatusText = selectedProfiles.length > 0
+    ? `MCP server: ${mcpDisplay.profile}, ${mcpDisplay.server}`
+    : 'No MCP server selected'
 
   if (!apiReady) {
     return (
@@ -384,7 +460,7 @@ function AppContent() {
   }
 
   return (
-    <div className="flex h-screen bg-background text-text-primary">
+    <div className="flex h-screen supports-[height:100dvh]:h-dvh bg-background text-text-primary overflow-hidden">
         {/* Command Palette (Cmd+K) */}
         <CommandPalette />
 
@@ -392,19 +468,25 @@ function AppContent() {
         {mobileMenuOpen && (
           <div
             className="fixed inset-0 bg-black/40 z-30 md:hidden"
-            onClick={() => setMobileMenuOpen(false)}
+            onClick={closeMobileMenu}
+            aria-hidden="true"
           />
         )}
 
         {/* Sidebar — fixed drawer on mobile, static on desktop */}
         <aside
+          id="app-sidebar"
+          ref={drawerRef}
+          aria-label="Main navigation"
+          aria-hidden={drawerHidden ? 'true' : undefined}
+          {...(isMobile && mobileMenuOpen ? { role: 'dialog', 'aria-modal': 'true' } : {})}
           className={`
             fixed inset-y-0 left-0 z-40 w-64
             md:relative md:z-auto
             ${sidebarOpen ? 'md:w-56' : 'md:w-16'}
             transform transition-all duration-300 ease-in-out
-            ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}
-            md:translate-x-0
+            ${mobileMenuOpen ? 'translate-x-0 visible' : '-translate-x-full invisible'}
+            md:translate-x-0 md:visible
             sidebar-bg border-r border-border flex flex-col shadow-medium
           `}
         >
@@ -439,23 +521,27 @@ function AppContent() {
             )}
             {/* Desktop: collapse/expand toggle. Mobile: close drawer */}
             <button
+              ref={drawerCloseRef}
               onClick={() => {
                 // On mobile, close the drawer
                 if (window.innerWidth < 768) {
-                  setMobileMenuOpen(false)
+                  closeMobileMenu()
                 } else {
                   setSidebarOpen(!sidebarOpen)
                 }
               }}
-              className="min-w-[44px] min-h-[44px] -m-2.5 flex items-center justify-center hover:bg-surface-hover rounded-lg transition-all duration-200 text-text-tertiary hover:text-text-primary"
-              aria-label="Toggle sidebar"
+              className="min-w-[44px] min-h-[44px] -m-2.5 flex items-center justify-center hover:bg-surface-hover rounded-lg transition-all duration-200 text-text-tertiary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              aria-label={isMobile ? 'Close menu' : sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+              aria-expanded={isMobile ? mobileMenuOpen : sidebarOpen}
+              aria-controls="app-sidebar"
+              title={isMobile ? 'Close menu' : sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
             >
               {showLabels ? <X size={16} /> : <Menu size={18} />}
             </button>
           </div>
 
           {/* Navigation */}
-          <nav className="flex-1 px-2 py-3 space-y-0.5 overflow-y-auto">
+          <nav className="flex-1 px-2 py-3 space-y-0.5 overflow-y-auto" aria-label="Pages">
             {navItems.map((item, idx) => {
               if (item.section) {
                 return showLabels ? (
@@ -473,15 +559,17 @@ function AppContent() {
                 <NavLink
                   key={item.path}
                   to={item.path}
+                  aria-label={showLabels ? undefined : item.label}
+                  title={showLabels ? undefined : item.label}
                   className={({ isActive }) =>
-                    `flex items-center gap-3 px-3 py-2 rounded-lg transition-all duration-200 group ${
+                    `flex items-center gap-3 px-3 py-2 min-h-[44px] md:min-h-0 rounded-lg transition-all duration-200 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                       isActive
                         ? 'bg-primary text-white shadow-sm shadow-primary/25'
                         : 'hover:bg-surface-hover text-text-secondary hover:text-text-primary'
                     }`
                   }
                 >
-                  <Icon size={18} className="flex-shrink-0" />
+                  <Icon size={18} className="flex-shrink-0" aria-hidden="true" />
                   {showLabels && <span className="text-sm font-medium">{item.label}</span>}
                 </NavLink>
               )
@@ -498,7 +586,10 @@ function AppContent() {
             {/* MCP Selector Widget with Connection Status */}
             <button
               onClick={() => navigate('/mcp-profiles')}
-              className={`w-full rounded-lg transition-all duration-200 ${
+              aria-label={`${mcpStatusText}. Change MCP profile`}
+              title={showLabels ? undefined : mcpStatusText}
+              aria-current={location.pathname === '/mcp-profiles' ? 'page' : undefined}
+              className={`w-full min-h-[44px] md:min-h-0 rounded-lg transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                 location.pathname === '/mcp-profiles'
                   ? 'bg-primary/10 border border-primary/40 shadow-glow-primary'
                   : selectedProfiles.length > 0
@@ -516,8 +607,8 @@ function AppContent() {
                 {showLabels && (
                   <div className="flex-1 min-w-0 text-left">
                     <div className="flex items-center gap-1.5">
-                      <span title={getSelectedMCPDisplay().profile} className="text-xs font-semibold text-text-primary truncate">
-                        {getSelectedMCPDisplay().profile}
+                      <span title={mcpDisplay.profile} className="text-xs font-semibold text-text-primary truncate">
+                        {mcpDisplay.profile}
                       </span>
                       {selectedProfiles.length > 0 && (
                         <span className="text-[8px] px-1 py-0.5 rounded-full bg-success/15 text-success font-semibold uppercase tracking-wider">
@@ -525,8 +616,8 @@ function AppContent() {
                         </span>
                       )}
                     </div>
-                    <div title={getSelectedMCPDisplay().server} className="text-[10px] text-text-tertiary truncate">
-                      {getSelectedMCPDisplay().server}
+                    <div title={mcpDisplay.server} className="text-[10px] text-text-tertiary truncate">
+                      {mcpDisplay.server}
                     </div>
                   </div>
                 )}
@@ -537,7 +628,10 @@ function AppContent() {
             {/* LLM Profile Selector Widget */}
             <button
               onClick={() => navigate('/llm-profiles')}
-              className={`w-full rounded-lg transition-all duration-200 ${
+              aria-label={`LLM: ${llmDisplay.providerName}${llmDisplay.profileName ? `, ${llmDisplay.profileName}` : ''}. Change LLM profile`}
+              title={showLabels ? undefined : `LLM: ${llmDisplay.providerName}`}
+              aria-current={location.pathname === '/llm-profiles' ? 'page' : undefined}
+              className={`w-full min-h-[44px] md:min-h-0 rounded-lg transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                 location.pathname === '/llm-profiles'
                   ? 'bg-primary/10 border border-primary/40 shadow-glow-primary'
                   : 'bg-surface border border-border hover:bg-surface-hover hover:border-border-subtle'
@@ -548,21 +642,21 @@ function AppContent() {
                 {showLabels && (
                   <div className="flex-1 min-w-0 text-left">
                     <div className="flex items-center gap-1.5">
-                      <span title={getSelectedLLMDisplay().providerName} className="text-xs font-semibold text-text-primary truncate">
-                        {getSelectedLLMDisplay().providerName}
+                      <span title={llmDisplay.providerName} className="text-xs font-semibold text-text-primary truncate">
+                        {llmDisplay.providerName}
                       </span>
-                      {getSelectedLLMDisplay().isCliTool && (
+                      {llmDisplay.isCliTool && (
                         <span className="px-1 py-0.5 text-[8px] bg-amber-500/15 text-amber-500 dark:text-amber-400 rounded font-semibold flex-shrink-0">CLI</span>
                       )}
-                      {getSelectedLLMDisplay().isSdk && (
+                      {llmDisplay.isSdk && (
                         <span className="px-1 py-0.5 text-[8px] bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 rounded font-semibold flex-shrink-0">SDK</span>
                       )}
-                      {getSelectedLLMDisplay().isApi && (
+                      {llmDisplay.isApi && (
                         <span className="px-1 py-0.5 text-[8px] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 rounded font-semibold flex-shrink-0">API</span>
                       )}
                     </div>
-                    <div title={getSelectedLLMDisplay().profileName} className="text-[10px] text-text-tertiary truncate">
-                      {getSelectedLLMDisplay().profileName}
+                    <div title={llmDisplay.profileName} className="text-[10px] text-text-tertiary truncate">
+                      {llmDisplay.profileName}
                     </div>
                   </div>
                 )}
@@ -586,15 +680,18 @@ function AppContent() {
         {/* Main content area with mobile header */}
         <div className="flex-1 flex flex-col min-w-0">
           {/* Mobile top bar — only visible below md */}
-          <div className="md:hidden flex items-center justify-between px-4 py-2.5 border-b border-border bg-surface-elevated">
+          <header className="md:hidden flex items-center gap-2 px-4 py-1 border-b border-border bg-surface-elevated">
             <button
+              ref={menuButtonRef}
               onClick={() => setMobileMenuOpen(true)}
-              className="min-w-[44px] min-h-[44px] -ml-2.5 flex items-center justify-center hover:bg-surface-hover rounded-lg transition-all duration-200 text-text-secondary hover:text-text-primary"
+              className="min-w-[44px] min-h-[44px] -ml-2.5 flex-shrink-0 flex items-center justify-center hover:bg-surface-hover rounded-lg transition-all duration-200 text-text-secondary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               aria-label="Open menu"
+              aria-expanded={mobileMenuOpen}
+              aria-controls="app-sidebar"
             >
-              <Menu size={20} />
+              <Menu size={20} aria-hidden="true" />
             </button>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-shrink-0">
               <div className="w-6 h-6 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center">
                 <svg width="14" height="14" viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg">
                   <rect x="5" y="9" width="5" height="14" rx="1.5" fill="none" stroke="currentColor" strokeWidth="2" className="text-primary" />
@@ -602,13 +699,27 @@ function AppContent() {
                   <path d="M 17 14 L 19 16 L 23 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="text-success" />
                 </svg>
               </div>
-              <span className="text-sm font-bold text-text-primary">testmcpy</span>
+              <span className="text-sm font-bold text-text-primary hidden min-[360px]:inline">testmcpy</span>
             </div>
-            <ThemeSwitcher collapsed={true} />
-          </div>
+            {/* Selected server stays visible on phones without opening the drawer */}
+            <button
+              onClick={() => navigate('/mcp-profiles')}
+              className={`ml-auto min-w-0 min-h-[44px] flex items-center gap-1.5 px-2 rounded-lg text-xs hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                selectedProfiles.length > 0 ? 'text-text-secondary' : 'text-text-tertiary'
+              }`}
+              aria-label={`${mcpStatusText}. Change MCP profile`}
+              title={mcpStatusText}
+            >
+              <Server size={14} className="text-primary flex-shrink-0" aria-hidden="true" />
+              <span className="truncate" data-testid="mobile-server-status">
+                {selectedProfiles.length > 0 ? mcpDisplay.server : 'No server'}
+              </span>
+            </button>
+            <ThemeSwitcher collapsed={true} compactClassName="min-w-[44px] min-h-[44px] flex-shrink-0 -mr-2.5" />
+          </header>
 
           {/* Main Content */}
-          <main className="flex-1 overflow-auto">
+          <main className="flex-1 min-h-0 overflow-auto">
             <Routes>
               <Route path="/" element={<MCPExplorer selectedProfiles={selectedProfiles} />} />
               <Route path="/chat" element={<ChatInterface selectedProfiles={selectedProfiles} selectedLlmProfile={selectedLlmProfile} llmProfiles={llmProfiles} />} />
