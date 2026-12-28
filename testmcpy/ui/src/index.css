@@ -412,3 +412,16 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Touch devices at any width (e.g. a phone in landscape gets the md layout):
+   keep 44px targets. The doubled class outranks the md:min-h-0 / md:min-w-0
+   resets (which Tailwind emits last) that keep desktop pointer layouts compact. */
+@media (pointer: coarse) {
+  .coarse-touch.coarse-touch {
+    min-height: 44px;
+  }
+  .coarse-touch-square.coarse-touch-square {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
