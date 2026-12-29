@@ -1,0 +1,16 @@
+diff --git a/node_modules/nextra-theme-docs/dist/layout.js b/node_modules/nextra-theme-docs/dist/layout.js
+--- a/node_modules/nextra-theme-docs/dist/layout.js
++++ b/node_modules/nextra-theme-docs/dist/layout.js
+@@ -27,8 +27,11 @@
++    // Nextra 4.6.1 separates children before parsing, but the schema requires it.
++    // Validate all props, then keep children out of the client theme config.
+     const {
+       data: t12,
+       error
+-    } = LayoutPropsSchema.safeParse(themeConfig);
++    } = LayoutPropsSchema.safeParse({ ...themeConfig, children });
+     data = t12;
++    if (data) delete data.children;
+     if (error) {
+       throw z.prettifyError(error);
+     }
