@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
-import { useConfirm } from '../components/ConfirmDialog'
+import { useBlocker } from 'react-router-dom'
+import ConfirmDialog, { useConfirm } from '../components/ConfirmDialog'
 import { useNotification } from '../components/NotificationProvider'
 import {
   Plus,
@@ -41,7 +41,7 @@ import ToolContractEditor from '../components/ToolContractEditor'
 import StatusCounts from '../components/StatusCounts'
 import { summarizeResults } from '../utils/resultStatus'
 import { TOOL_CONTRACT_TEMPLATE } from '../utils/toolContractYaml'
-import { useKeyboardShortcuts, useAnnounce } from '../hooks/useKeyboardShortcuts'
+import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts'
 import { useTestRun } from '../contexts/TestRunContext'
 import { useEditorTheme } from '../hooks/useEditorTheme'
 import StreamingLogViewer from '../components/StreamingLogViewer'
@@ -483,7 +483,7 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
   const [showBench, setShowBench] = useState(false)
   const [fileContent, setFileContent] = useState('')
   const [editMode, setEditMode] = useState(false)
-  // 'yaml' (Monaco) or 'form' (structured editor for tool-contract tests).
+  // 'yaml' (Monaco or compact textarea) or 'form' (structured editor for tool-contract tests).
   const [viewMode, setViewMode] = useState(() =>
     localStorage.getItem('testManagerViewMode') === 'form' ? 'form' : 'yaml')
   // False while the form holds edits it cannot write to YAML yet (invalid
@@ -504,17 +504,51 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
   const [editorMinimap, setEditorMinimap] = useState(() => {
     return localStorage.getItem('testManagerEditorMinimap') === '1'
   })
-  // Below md, strip Monaco chrome (minimap, line numbers, gutters) so the
-  // code area keeps usable width on phones.
-  const [isNarrowViewport, setIsNarrowViewport] = useState(() =>
-    typeof window !== 'undefined' ? !window.matchMedia('(min-width: 768px)').matches : false
-  )
+  // Keep one editor instance across pane changes: the contract form can
+  // hold raw, invalid inputs that cannot be reconstructed from fileContent.
+  const [compact, setCompact] = useState(() => !window.matchMedia('(min-width: 1200px)').matches)
+  const [pane, setPane] = useState('files')
+  const paneNav = useRef(null)
+  const workspace = useRef(null)
+  const [busy, setBusy] = useState(false)
+  // Focus after commit: opening the first file enables the Editor button.
+  const focusPane = useRef(false)
+  const showPane = (next) => {
+    focusPane.current = true
+    setPane(next)
+  }
+  React.useLayoutEffect(() => {
+    if (focusPane.current) paneNav.current?.querySelector('[aria-pressed="true"]')?.focus()
+    focusPane.current = false
+  }, [pane, selectedFile])
   useEffect(() => {
-    const mq = window.matchMedia('(min-width: 768px)')
-    const onChange = (e) => setIsNarrowViewport(!e.matches)
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
+    const mq = window.matchMedia('(min-width: 1200px)')
+    const resize = () => setCompact(!mq.matches)
+    mq.addEventListener('change', resize)
+    return () => mq.removeEventListener('change', resize)
   }, [])
+
+  // On overlay keyboards the layout viewport can stay full-height. Size
+  // the scroll panes to the visible space without fighting pinch zoom.
+  useEffect(() => {
+    const viewport = window.visualViewport
+    const node = workspace.current
+    if (!compact || !viewport) return
+    const fit = () => {
+      if (viewport.scale !== 1) return
+      const height = viewport.height - node.getBoundingClientRect().top
+      node.style.maxHeight = `${Math.max(0, height)}px`
+      node.toggleAttribute('data-short', height < 240)
+    }
+    fit()
+    viewport.addEventListener('resize', fit)
+    return () => {
+      node.style.maxHeight = ''
+      node.removeAttribute('data-short')
+      viewport.removeEventListener('resize', fit)
+    }
+  }, [compact])
+
   const editorRef = useRef(null)
   const monacoRef = useRef(null)
   const testLocationsRef = useRef([]) // Ref to avoid stale closure in click handler
@@ -536,7 +570,6 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
   const [selectedRunIds, setSelectedRunIds] = useState(new Set())
   const [historySelectMode, setHistorySelectMode] = useState(false)
   const [bottomPanelTab, setBottomPanelTab] = useState('logs') // 'logs' or 'results'
-  const [showFileTree, setShowFileTree] = useState(false)
   const [showTestWizard, setShowTestWizard] = useState(false)
   const [bottomPanelHeight, setBottomPanelHeight] = useState(() => {
     const saved = localStorage.getItem('testManagerPanelHeight')
@@ -649,55 +682,59 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
     loadTestProfiles()
   }, [])
 
-  // Screen reader announcements
-  const announce = useAnnounce()
+  const hasUnsavedChanges = !!(selectedFile && editMode && (fileContent !== selectedFile.content || !formValid))
+  // Keep a stable blocker registered; a POP can follow the input event
+  // before passive effects have updated the router.
+  const dirtyRef = useRef(false)
+  React.useLayoutEffect(() => { dirtyRef.current = hasUnsavedChanges }, [hasUnsavedChanges])
+  const blocker = useBlocker(useCallback(() => dirtyRef.current, []))
+  const navigationBlocked = blocker.state === 'blocked'
 
   // Keyboard shortcut handlers
-  const handleRunTestsShortcut = useCallback((e) => {
-    if (selectedFile && !running) {
+  const handleRunTestsShortcut = (e) => {
+    if (!e.repeat && selectedFile && !running && (!compact || pane === 'editor') && !document.querySelector('[role="dialog"]')) {
       e.preventDefault()
       runTests()
-      announce('Running tests')
     }
-  }, [selectedFile, running])
+  }
 
   const handleSaveShortcut = useCallback((e) => {
-    if (editMode && selectedFile) {
+    if (editMode && selectedFile && (!compact || pane === 'editor') && !document.querySelector('[role="dialog"]')) {
       e.preventDefault()
       saveTestFile()
-      announce('File saved')
     }
-  }, [editMode, selectedFile, fileContent, formValid])
+  }, [compact, pane, editMode, selectedFile, fileContent, formValid])
 
   const handleEscapeShortcut = useCallback((e) => {
+    if (e.defaultPrevented || document.querySelector('[role="dialog"]')) return
     if (showNewFileDialog) {
       e.preventDefault()
       setShowNewFileDialog(false)
       setNewFileName('')
+    } else if (compact && pane !== 'editor' && selectedFile) {
+      showPane('editor')
     } else if (editMode && viewMode !== 'form') {
       // In the form view Escape is left to the focused field. In the YAML
       // view it leaves edit mode, asking first when there are unsaved edits.
       e.preventDefault()
       discardEdits()
     }
-  }, [showNewFileDialog, editMode, selectedFile, viewMode, fileContent, formValid])
+  }, [compact, pane, showNewFileDialog, editMode, selectedFile, viewMode, fileContent, formValid])
 
   // Register keyboard shortcuts
   useKeyboardShortcuts({
     'ctrl+shift+t': handleRunTestsShortcut,
     'ctrl+s': handleSaveShortcut,
     'escape': handleEscapeShortcut,
-  }, true)
+  }, !busy && !confirmElement && !showBench && !showTestWizard && !navigationBlocked)
 
-  // Load previously selected test file after test data is loaded
+  // Restore once, never on list refresh (including a save or deletion).
+  const restored = useRef(false)
   useEffect(() => {
-    if (testData.files || testData.folders) {
-      const savedPath = localStorage.getItem('selectedTestFile')
-      if (savedPath) {
-        loadTestFile(savedPath)
-      }
-    }
-  }, [testData])
+    const savedPath = localStorage.getItem('selectedTestFile')
+    if (!restored.current && savedPath) loadTestFile(savedPath)
+    restored.current = true
+  }, [])
 
   const loadTestProfiles = async () => {
     try {
@@ -728,13 +765,16 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
   const selectedMcpProfile = selectedProfiles.length > 0 ? selectedProfiles[0] : null
 
   // Load results history for current file
+  const historyRequest = useRef(0)
   const loadResultsHistory = async (testFile) => {
     if (!testFile) return
+    const request = ++historyRequest.current
     try {
       const res = await fetch(`/api/results/history/${encodeURIComponent(testFile)}`)
       const data = await res.json()
-      setResultsHistory(data.history || [])
+      if (request === historyRequest.current) setResultsHistory(data.history || [])
     } catch (error) {
+      if (request !== historyRequest.current) return
       console.error('Failed to load results history:', error)
       setResultsHistory([])
     }
@@ -1026,9 +1066,13 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
     return () => clearTimeout(timer)
   }, [testStatuses, testLocations, updateEditorDecorations])
 
+  const singleRunRef = useRef(null)
   // Handle editor mount
   const handleEditorDidMount = (editor, monaco) => {
     editorRef.current = editor
+    editor.onDidDispose(() => {
+      if (editorRef.current === editor) editorRef.current = null
+    })
     monacoRef.current = monaco
 
     // Add custom CSS for test decorations - using !important to ensure visibility
@@ -1099,7 +1143,7 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
         // Use ref to avoid stale closure
         const test = testLocationsRef.current.find(t => t.lineNumber === lineNumber)
         if (test) {
-          runSingleTest(test.name)
+          singleRunRef.current(test.name)
         }
       }
     })
@@ -1126,19 +1170,28 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
     attemptDecorations()
   }
 
-  // Run a single test by name (uses context for state management)
+  // Runs read the saved file, never an in-memory draft.
+  const runDisabled = !selectedFile || busy || running || !!directoryRunProgress || stopping || hasUnsavedChanges || !formValid
+  const confirmRun = (name) => !compact || confirmAction({
+    title: 'Run saved tests?',
+    message: `Run ${name} using ${selectedMcpProfile || 'the default server'}? Tests may call tools.`,
+    confirmLabel: 'Run',
+  })
   const runSingleTest = async (testName) => {
-    if (!selectedFile || running) return
+    if (runDisabled || !testName || !(await confirmRun(testName))) return
+    showPane('results')
+    setBottomPanelTab('logs')
     const llmConfig = getLlmConfig()
     const testFile = selectedFile.relative_path || selectedFile.filename
     contextRunSingleTest(testName, testFile, selectedFile.path, llmConfig, selectedMcpProfile, selectedLlmProfile)
   }
 
+  singleRunRef.current = runSingleTest
+
   // ── Unsaved-changes guard ──────────────────────────────────────────────
   // Unsaved YAML edits, or form drafts not yet valid enough to be written to
   // the YAML, must never be dropped by navigation. Every path that would
   // leave them asks first; dismissing the dialog keeps all inputs as they are.
-  const hasUnsavedChanges = !!(selectedFile && editMode && (fileContent !== selectedFile.content || !formValid))
   const confirmDiscard = async (action = 'continue') => {
     if (!hasUnsavedChanges) return true
     return confirmAction({
@@ -1158,41 +1211,21 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
   }
   const openTestFile = async (relativePath) => {
     const current = selectedFile?.relative_path || selectedFile?.filename
-    if (current === relativePath) return
+    if (busy) return
+    if (current === relativePath) return showPane('editor')
     if (!(await confirmDiscard('open another file'))) return
     loadTestFile(relativePath)
   }
 
-  // Leaving the page (reload, closing the tab, following an in-app link).
-  const navigate = useNavigate()
-  const location = useLocation()
   useEffect(() => {
-    if (!hasUnsavedChanges) return undefined
+    if (!hasUnsavedChanges) return
     const onBeforeUnload = (e) => {
       e.preventDefault()
       e.returnValue = ''
     }
-    // In-app links: capture the click before the router sees it.
-    const onClick = (e) => {
-      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-      const link = e.target.closest?.('a[href]')
-      if (!link || link.target === '_blank') return
-      const url = new URL(link.href, window.location.href)
-      if (url.origin !== window.location.origin) return
-      if (url.pathname === location.pathname) return
-      e.preventDefault()
-      e.stopPropagation()
-      confirmDiscard('leave this page').then((ok) => {
-        if (ok) navigate(url.pathname + url.search + url.hash)
-      })
-    }
     window.addEventListener('beforeunload', onBeforeUnload)
-    document.addEventListener('click', onClick, true)
-    return () => {
-      window.removeEventListener('beforeunload', onBeforeUnload)
-      document.removeEventListener('click', onClick, true)
-    }
-  }, [hasUnsavedChanges, formValid, location.pathname])
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [hasUnsavedChanges])
 
   const loadTestFiles = async () => {
     try {
@@ -1221,17 +1254,18 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
   }
 
   const loadTestFile = async (relativePath) => {
+    setBusy(true)
     try {
       const res = await fetch(`/api/tests/${relativePath}`)
-      if (!res.ok) {
-        // File not found or other error - clear selection
-        console.warn(`Test file not found: ${relativePath}`)
-        localStorage.removeItem('selectedTestFile')
-        setSelectedFile(null)
-        setFileContent('')
-        return
-      }
+      if (!res.ok) throw new Error('File unavailable')
       const data = await res.json()
+      setSelectedRunIds(new Set())
+      setHistorySelectMode(false)
+      historyRequest.current++
+      pinFetchRef.current.controller?.abort()
+      pinFetchRef.current.id++
+      setResultsHistory([])
+      setPinnedHistoryRun(null)
       setSelectedFile({...data, relative_path: relativePath})
       setFileContent(data.content)
       setEditMode(false)
@@ -1240,22 +1274,24 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
       setTestResults(null)
       // Save to localStorage so it persists on reload
       localStorage.setItem('selectedTestFile', relativePath)
+      showPane('editor')
     } catch (error) {
       console.error('Failed to load test file:', error)
-      // Clear saved selection if file no longer exists
-      localStorage.removeItem('selectedTestFile')
-      setSelectedFile(null)
-      setFileContent('')
+      if (!selectedFile) localStorage.removeItem('selectedTestFile')
+      notifyError('Failed to load test file')
+    } finally {
+      setBusy(false)
     }
   }
 
   const saveTestFile = async () => {
-    if (!selectedFile) return
+    if (!selectedFile || !editMode || busy) return
     if (!formValid) {
       notifyError('Fix the highlighted fields in the form before saving')
       return
     }
 
+    setBusy(true)
     try {
       const pathToUse = selectedFile.relative_path || selectedFile.filename
 
@@ -1284,6 +1320,8 @@ function TestManager({ selectedProfiles = [], selectedLlmProfile = null, llmProf
     } catch (error) {
       console.error('Failed to save test file:', error)
       notifyError(`Failed to save file: ${error.message}`)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -1303,7 +1341,7 @@ tests:
     const defaultContent = newFileTemplate === 'tool_contract' ? TOOL_CONTRACT_TEMPLATE : llmContent
 
     try {
-      await fetch('/api/tests', {
+      const created = await fetch('/api/tests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1313,9 +1351,10 @@ tests:
           content: defaultContent,
         }),
       })
+      if (!created.ok) throw new Error('Create failed')
       setShowNewFileDialog(false)
       setNewFileName('')
-      if (newFileTemplate === 'tool_contract') {
+      if (!selectedFile && newFileTemplate === 'tool_contract') {
         setViewMode('form')
         localStorage.setItem('testManagerViewMode', 'form')
       }
@@ -1328,13 +1367,17 @@ tests:
   }
 
   const deleteTestFile = async (relativePath) => {
+    if (relativePath === selectedFile?.relative_path && hasUnsavedChanges) return
     if (!(await confirmAction({ title: 'Delete file', message: `Delete ${relativePath}?` }))) return
 
     try {
-      await fetch(`/api/tests/${relativePath}`, { method: 'DELETE' })
+      setBusy(true)
+      const response = await fetch(`/api/tests/${relativePath}`, { method: 'DELETE' })
+      if (!response.ok) throw new Error('Delete failed')
       const currentPath = selectedFile?.relative_path || selectedFile?.filename
       if (currentPath === relativePath) {
         setSelectedFile(null)
+        showPane('files')
         setFileContent('')
         // Clear saved selection if deleting the selected file
         localStorage.removeItem('selectedTestFile')
@@ -1343,11 +1386,14 @@ tests:
     } catch (error) {
       console.error('Failed to delete test file:', error)
       notifyError('Failed to delete file')
+    } finally {
+      setBusy(false)
     }
   }
 
   const runTests = async () => {
-    if (!selectedFile) return
+    if (runDisabled || !(await confirmRun(selectedFile.relative_path))) return
+    showPane('results')
     const llmConfig = getLlmConfig()
     const testFile = selectedFile.relative_path || selectedFile.filename
     contextRunTests(testFile, selectedFile.path, llmConfig, selectedMcpProfile, testLocations, selectedLlmProfile)
@@ -1355,7 +1401,9 @@ tests:
   }
 
   const runAllInDirectory = async (folderName, files) => {
-    if (running || directoryRunProgress || !files || files.length === 0) return
+    if (running || directoryRunProgress || !files?.length || hasUnsavedChanges) return
+    if (!(await confirmRun(`all tests in ${folderName}`))) return
+    if (selectedFile) showPane('results')
     const llmConfig = getLlmConfig()
     // Surface the Logs tab immediately — the WS stream lands per-file
     // logs there as the batch progresses.
@@ -1403,7 +1451,7 @@ tests:
 
   // Run tests with ALL LLM providers
   const runTestsWithAllLlms = async () => {
-    if (!selectedFile) return
+    if (runDisabled) return
 
     const allProviders = getAllProviders()
     if (allProviders.length === 0) {
@@ -1478,23 +1526,41 @@ tests:
   }
 
   return (
-    <div className="h-full flex flex-col">
-      {confirmElement}
-      <div className="flex-1 flex flex-col md:flex-row overflow-hidden min-h-0 relative">
+    <div ref={workspace} className={`h-full flex flex-col ${compact ? 'test-compact' : ''}`}>
+      {navigationBlocked ? (
+        <ConfirmDialog key="navigation" title="Unsaved changes"
+          message="Discard unsaved changes and leave this page? Cancel to keep editing."
+          confirmLabel="Discard changes" onCancel={blocker.reset} onConfirm={blocker.proceed} />
+      ) : confirmElement}
+      {compact && (
+        <nav ref={paneNav} aria-label="Test workspace" className="flex border-b border-border bg-surface text-sm">
+          {['files', 'editor', 'results'].map((key) => (
+            <button key={key} data-pane={key} aria-pressed={pane === key}
+              disabled={key !== 'files' && !selectedFile}
+              className={`flex-1 border-b-2 disabled:opacity-50 ${pane === key ? 'border-primary text-primary font-semibold' : 'border-transparent'}`}
+              onClick={() => showPane(key)}>
+              {key[0].toUpperCase() + key.slice(1)}
+              {key === 'editor' && hasUnsavedChanges && <span className="block text-xs text-warning">Unsaved</span>}
+            </button>
+          ))}
+        </nav>
+      )}
+      <div aria-busy={busy} inert={busy ? '' : undefined} className="flex-1 flex overflow-hidden min-h-0 relative">
         {/* Permanent overlay — shown/hidden via ref during drag to prevent Monaco from stealing mouse events. Never triggers React re-render. */}
         <div ref={overlayRef} className="absolute inset-0 z-30" style={{ display: 'none' }} />
         {/* File List Sidebar — resizable */}
         <div
           ref={sidebarRef}
           data-sidebar
-          className={`flex-shrink-0 border-b md:border-b-0 md:border-r border-border ${showFileTree ? 'flex flex-col' : 'hidden'} md:flex md:flex-col bg-surface-elevated overflow-hidden max-h-[40vh] md:max-h-none`}
-          style={{ width: typeof window !== 'undefined' && window.innerWidth >= 768 ? sidebarWidth : '100%' }}
+          className="flex-shrink-0 flex flex-col border-r border-border bg-surface-elevated overflow-hidden"
+          style={{ display: compact && pane !== 'files' ? 'none' : undefined, width: compact ? '100%' : sidebarWidth }}
         >
           <div className="p-4 border-b border-border">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-base md:text-lg font-semibold text-text-primary">Test Files</h2>
               <div className="flex items-center gap-1">
                 <button
+                  disabled={hasUnsavedChanges}
                   onClick={() => setShowTestWizard(true)}
                   className="p-2 hover:bg-surface-hover rounded-lg transition-all duration-200 text-primary hover:text-primary/80"
                   title="Create test (Wizard)"
@@ -1502,6 +1568,7 @@ tests:
                   <Wand2 size={18} />
                 </button>
                 <button
+                  disabled={hasUnsavedChanges}
                   onClick={() => setShowNewFileDialog(true)}
                   className="p-2 hover:bg-surface-hover rounded-lg transition-all duration-200 text-text-secondary hover:text-text-primary"
                   title="Create new test file"
@@ -1532,6 +1599,7 @@ tests:
               </select>
               <div className="flex gap-2">
                 <button
+                  disabled={hasUnsavedChanges}
                   onClick={createTestFile}
                   className="btn btn-primary text-sm flex-1"
                 >
@@ -1560,15 +1628,14 @@ tests:
           ).map((file) => (
             <div
               key={file.relative_path}
-              className={`p-4 border-b border-border cursor-pointer transition-all duration-200 group ${
+              className={`p-4 border-b border-border transition-all duration-200 group ${
                 (selectedFile?.relative_path || selectedFile?.filename) === file.relative_path
                   ? 'bg-surface border-l-2 border-l-primary'
                   : 'hover:bg-surface border-l-2 border-l-transparent'
               }`}
-              onClick={() => openTestFile(file.relative_path)}
             >
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3 flex-1 min-w-0">
+                <button className="flex items-center gap-3 flex-1 min-w-0 text-left" onClick={() => openTestFile(file.relative_path)}>
                   <FileText size={18} className={`flex-shrink-0 ${
                     (selectedFile?.relative_path || selectedFile?.filename) === file.relative_path
                       ? 'text-primary'
@@ -1581,13 +1648,15 @@ tests:
                   }`}>
                     {file.filename}
                   </span>
-                </div>
+                </button>
                 <button
                   onClick={(e) => {
                     e.stopPropagation()
                     deleteTestFile(file.relative_path)
                   }}
-                  className="p-1.5 hover:bg-error/20 rounded transition-all duration-200 opacity-0 group-hover:opacity-100"
+                  className="p-1.5 hover:bg-error/20 rounded transition-all duration-200 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                  disabled={hasUnsavedChanges && file.relative_path === selectedFile.relative_path}
+                  aria-label={`Delete ${file.relative_path}`}
                   title="Delete file"
                 >
                   <Trash2 size={14} className="text-error" />
@@ -1607,16 +1676,18 @@ tests:
               {/* Folder Header */}
               <div
                 className="p-4 cursor-pointer hover:bg-surface-hover transition-all duration-200 flex items-center gap-2 group/folder"
-                onClick={() => toggleFolder(folderName)}
               >
-                {expandedFolders.has(folderName) ? (
-                  <ChevronDown size={16} className="text-text-tertiary" />
-                ) : (
-                  <ChevronRight size={16} className="text-text-tertiary" />
-                )}
-                <Folder size={18} className="text-primary" />
-                <span className="font-medium text-text-primary">{folderName}</span>
-                <span className="text-xs text-text-tertiary ml-auto">{files.length} file{files.length !== 1 ? 's' : ''}</span>
+                <button className="flex flex-1 min-w-0 items-center gap-2 text-left"
+                  aria-expanded={expandedFolders.has(folderName)} onClick={() => toggleFolder(folderName)}>
+                  {expandedFolders.has(folderName) ? (
+                    <ChevronDown size={16} className="text-text-tertiary" />
+                  ) : (
+                    <ChevronRight size={16} className="text-text-tertiary" />
+                  )}
+                  <Folder size={18} className="text-primary" />
+                  <span className="font-medium text-text-primary">{folderName}</span>
+                  <span className="text-xs text-text-tertiary ml-auto">{files.length} file{files.length !== 1 ? 's' : ''}</span>
+                </button>
                 {directoryRunProgress?.folder === folderName ? (
                   <Badge variant="warning" size="xs" className="font-medium">
                     <Loader2 size={10} className="animate-spin" />
@@ -1628,9 +1699,9 @@ tests:
                       e.stopPropagation()
                       runAllInDirectory(folderName, files)
                     }}
-                    className="p-1 hover:bg-primary/20 rounded transition-all duration-200 opacity-0 group-hover/folder:opacity-100 text-primary disabled:opacity-30 disabled:cursor-not-allowed"
+                    className="p-1 hover:bg-primary/20 rounded transition-all duration-200 opacity-0 focus-visible:opacity-100 group-hover/folder:opacity-100 text-primary disabled:opacity-30 disabled:cursor-not-allowed"
                     title={directoryRunProgress ? 'A directory run is already in progress' : `Run all tests in ${folderName}`}
-                    disabled={running || !!directoryRunProgress}
+                    disabled={running || !!directoryRunProgress || hasUnsavedChanges || (compact && !selectedFile)}
                   >
                     <Play size={12} />
                   </button>
@@ -1643,15 +1714,14 @@ tests:
               ).map((file) => (
                 <div
                   key={file.relative_path}
-                  className={`pl-12 pr-4 py-3 border-t border-border cursor-pointer transition-all duration-200 group ${
+                  className={`pl-12 pr-4 py-3 border-t border-border transition-all duration-200 group ${
                     (selectedFile?.relative_path || selectedFile?.filename) === file.relative_path
                       ? 'bg-surface border-l-2 border-l-primary'
                       : 'hover:bg-surface border-l-2 border-l-transparent'
                   }`}
-                  onClick={() => openTestFile(file.relative_path)}
                 >
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3 flex-1 min-w-0">
+                    <button className="flex items-center gap-3 flex-1 min-w-0 text-left" onClick={() => openTestFile(file.relative_path)}>
                       <FileText size={16} className={`flex-shrink-0 ${
                         (selectedFile?.relative_path || selectedFile?.filename) === file.relative_path
                           ? 'text-primary'
@@ -1664,13 +1734,15 @@ tests:
                       }`}>
                         {file.filename}
                       </span>
-                    </div>
+                    </button>
                     <button
                       onClick={(e) => {
                         e.stopPropagation()
                         deleteTestFile(file.relative_path)
                       }}
-                      className="p-1.5 hover:bg-error/20 rounded transition-all duration-200 opacity-0 group-hover:opacity-100"
+                      className="p-1.5 hover:bg-error/20 rounded transition-all duration-200 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                      disabled={hasUnsavedChanges && file.relative_path === selectedFile.relative_path}
+                      aria-label={`Delete ${file.relative_path}`}
                       title="Delete file"
                     >
                       <Trash2 size={12} className="text-error" />
@@ -1698,6 +1770,7 @@ tests:
         {/* Sidebar resize handle */}
         <div
           className="hidden md:flex w-1.5 flex-shrink-0 cursor-col-resize bg-transparent hover:bg-primary/30 active:bg-primary/50 transition-colors items-center justify-center group"
+          style={{ display: compact ? 'none' : undefined }}
           onMouseDown={handleSidebarDragStart}
           onTouchStart={handleSidebarDragStart}
           title="Drag to resize"
@@ -1705,24 +1778,19 @@ tests:
           <div className="w-0.5 h-8 bg-border group-hover:bg-primary/50 rounded-full transition-colors" />
         </div>
 
-        {/* Mobile file tree toggle */}
-        <button onClick={() => setShowFileTree(!showFileTree)} className="md:hidden flex items-center gap-2 px-3 py-2 text-sm text-text-secondary hover:text-text-primary hover:bg-surface-hover border-b border-border w-full">
-          <Folder size={16} />
-          <span>{showFileTree ? 'Hide Files' : 'Show Files'}</span>
-        </button>
-
-        {/* Editor & Results - inside main flex container, sibling to sidebar */}
-        <div className="flex-1 flex flex-col overflow-hidden min-h-0">
+        {/* Leave hidden panes mounted, including form-local invalid drafts. */}
+        <div className="flex-1 flex flex-col overflow-hidden min-h-0 min-w-0"
+          style={{ display: compact && pane === 'files' ? 'none' : undefined }}>
         {selectedFile ? (
           <>
-            {/* Editor Header - fixed height, won't shrink */}
-            <div className="flex-shrink-0 border-b border-border bg-surface-elevated">
+            <div className="test-header flex-shrink-0 border-b border-border bg-surface-elevated"
+              hidden={compact && pane !== 'editor'}>
               {/* Tab strip: file as a tab + edit controls on the right */}
               <EditorTabStrip
                 filename={selectedFile.filename}
                 pathSubtitle={selectedFile.relative_path || selectedFile.filename}
                 testCount={testLocations.length}
-                dirty={editMode && fileContent !== selectedFile.content}
+                dirty={hasUnsavedChanges}
                 onClose={async () => {
                   // Confirm before discarding unsaved edits — closing the tab
                   // shouldn't silently lose user work.
@@ -1730,6 +1798,7 @@ tests:
                     return
                   }
                   setSelectedFile(null)
+                  showPane('files')
                   setEditMode(false)
                   setFileContent('')
                   localStorage.removeItem('selectedTestFile')
@@ -1742,9 +1811,10 @@ tests:
                           key={mode}
                           type="button"
                           aria-pressed={viewMode === mode}
-                          disabled={viewMode !== mode && !formValid}
-                          title={viewMode !== mode && !formValid ? 'Fix the highlighted form fields first' : `Show the ${label} view`}
+                          disabled={viewMode !== mode && editMode && !formValid}
+                          title={viewMode !== mode && editMode && !formValid ? 'Fix the highlighted form fields first' : `Show the ${label} view`}
                           onClick={() => {
+                            if (mode === 'yaml') setFormValid(true)
                             setViewMode(mode)
                             localStorage.setItem('testManagerViewMode', mode)
                           }}
@@ -1771,7 +1841,7 @@ tests:
                           className="btn btn-primary text-sm"
                         >
                           <Save size={16} />
-                          <span>Save Changes</span>
+                          <span>{compact ? 'Save' : 'Save Changes'}</span>
                         </button>
                       </>
                     ) : (
@@ -1783,16 +1853,22 @@ tests:
                         <span>Edit</span>
                       </button>
                     )}
+                    {compact && (
+                      <button className="btn btn-primary text-sm" disabled={runDisabled} onClick={runTests}
+                        title={hasUnsavedChanges ? 'Save first: runs use the saved file' : 'Run saved tests'}>
+                        {running ? 'Running' : 'Run'}
+                      </button>
+                    )}
                   </>
                 }
               />
 
               {/* Bottom row: Run controls and LLM info */}
-              <div className="px-4 py-2 flex items-center justify-between border-t border-border/50 bg-surface">
+              {!compact && <div className="px-4 py-2 flex items-center justify-between border-t border-border/50 bg-surface">
                 <div className="flex items-center gap-2">
                   <button
                     onClick={runTests}
-                    disabled={running || !selectedFile}
+                    disabled={runDisabled}
                     className={`btn ${running && !runAllLlmsMode ? 'btn-warning' : 'btn-primary'} text-sm`}
                   >
                     {running && !runAllLlmsMode ? (
@@ -1804,7 +1880,7 @@ tests:
                   </button>
                   <button
                     onClick={runTestsWithAllLlms}
-                    disabled={running || !selectedFile}
+                    disabled={runDisabled}
                     className="btn btn-secondary text-sm"
                     title="Run tests with all configured LLM providers"
                   >
@@ -1817,7 +1893,7 @@ tests:
                   </button>
                   <button
                     onClick={() => setShowBench(true)}
-                    disabled={running || !selectedFile}
+                    disabled={runDisabled}
                     className="btn btn-secondary text-sm"
                     title="Benchmark this test across models × providers × profiles × repeats"
                   >
@@ -1888,8 +1964,16 @@ tests:
                     </div>
                   )
                 })()}
-              </div>
+              </div>}
             </div>
+            {compact && (running || directoryRunProgress || stopping) && !runAllLlmsMode && (
+              <div className="flex items-center justify-between px-3 text-sm">
+                Running {runningTests.completed}/{runningTests.total}
+                <button className="btn btn-error" disabled={stopping} onClick={async () => {
+                  if (await confirmAction({ title: 'Stop tests?', message: 'Cancel the current run?', confirmLabel: 'Stop' })) stopTests()
+                }}>{stopping ? 'Stopping…' : 'Stop'}</button>
+              </div>
+            )}
 
             {/* Split view: Editor + Bottom Panel */}
             <div ref={containerRef} className="flex-1 flex flex-col overflow-hidden relative min-h-0">
@@ -1898,12 +1982,13 @@ tests:
                   In edit mode the warning-tinted left border makes it obvious the
                   buffer is mutable (paired with the EDIT badge in the status bar). */}
               <div
-                className={`flex-1 flex flex-col overflow-hidden min-h-0 min-h-[250px] border-l-2 transition-colors ${
+                style={{ display: compact && pane !== 'editor' ? 'none' : undefined }}
+                className={`flex-1 flex flex-col overflow-hidden ${compact ? 'min-h-0' : 'min-h-[250px]'} border-l-2 transition-colors ${
                   editMode ? 'border-warning/60' : 'border-transparent'
                 }`}
               >
                 {viewMode === 'form' ? (
-                <div className="flex-1 min-h-0">
+                <div className="flex-1 min-h-0 overflow-auto">
                   <ToolContractEditor
                     key={`${selectedFile.relative_path || selectedFile.filename}:${formResetKey}`}
                     content={fileContent}
@@ -1915,20 +2000,25 @@ tests:
                     runDisabledReason={
                       running
                         ? 'A run is in progress'
-                        : editMode && fileContent !== selectedFile.content
+                        : hasUnsavedChanges
                           ? 'Save first: runs use the saved file'
-                          : null
+                          : runDisabled ? 'Run unavailable' : null
                     }
                     results={
                       activeTestFile === (selectedFile.relative_path || selectedFile.filename)
                         ? testResults?.results
                         : null
                     }
-                    resultStale={editMode && fileContent !== selectedFile.content}
+                    resultStale={hasUnsavedChanges}
                     mcpProfile={selectedMcpProfile}
                     confirmAction={confirmAction}
                   />
                 </div>
+                ) : compact ? (
+                  <textarea aria-label="YAML" readOnly={!editMode} value={fileContent}
+                    onChange={(e) => setFileContent(e.target.value)} spellCheck={false}
+                    autoCapitalize="off" autoCorrect="off" wrap="off"
+                    className="flex-1 w-full min-h-0 resize-none overflow-auto bg-background p-3 font-mono text-base" />
                 ) : (
                 <div className="flex-1 min-h-0">
                   <Editor
@@ -1940,25 +2030,25 @@ tests:
                     onMount={handleEditorDidMount}
                     options={{
                       readOnly: !editMode,
-                      minimap: { enabled: editorMinimap && !isNarrowViewport },
-                      wordWrap: isNarrowViewport ? 'on' : editorWordWrap ? 'on' : 'off',
+                      minimap: { enabled: editorMinimap },
+                      wordWrap: editorWordWrap ? 'on' : 'off',
                       fontSize: 14,
-                      lineNumbers: isNarrowViewport ? 'off' : 'on',
+                      lineNumbers: 'on',
                       scrollBeyondLastLine: false,
                       automaticLayout: true,
-                      glyphMargin: !isNarrowViewport,
-                      folding: !isNarrowViewport,
-                      lineDecorationsWidth: isNarrowViewport ? 2 : 5,
+                      glyphMargin: true,
+                      folding: true,
+                      lineDecorationsWidth: 5,
                     }}
                   />
                 </div>
                 )}
-                <EditorStatusBar
+                {!compact && <EditorStatusBar
                   line={editorCursor.line}
                   column={editorCursor.column}
                   language={viewMode === 'form' ? 'Form (YAML)' : 'YAML'}
                   editMode={editMode}
-                  dirty={editMode && fileContent !== selectedFile.content}
+                  dirty={hasUnsavedChanges}
                   wordWrap={editorWordWrap}
                   onToggleWordWrap={() => {
                     setEditorWordWrap((v) => {
@@ -1973,23 +2063,23 @@ tests:
                       return !v
                     })
                   }}
-                />
+                />}
               </div>
 
-              {/* Bottom Panel - always visible when a file is open */}
-              {(running || streamingLogs.length > 0 || testResults || pinnedHistoryRun || resultsHistory.length > 0 || true) && (
+              {(!compact || pane === 'results') && (
                 <>
                 {/* Drag handle */}
                 <div
+                  style={{ display: compact ? 'none' : undefined }}
                   onMouseDown={handleDragStart}
                   onTouchStart={handleDragStart}
                   className="h-2.5 md:h-1.5 flex-shrink-0 cursor-row-resize bg-border hover:bg-primary/40 transition-colors group flex items-center justify-center touch-none"
                 >
                   <div className="w-8 h-0.5 rounded-full bg-text-disabled group-hover:bg-primary transition-colors" />
                 </div>
-                <div data-bottom-panel className="flex-shrink-0 flex flex-col bg-surface" style={{ height: bottomPanelHeight }}>
+                <div data-bottom-panel className="flex-shrink-0 flex flex-col bg-surface" style={{ height: compact ? '100%' : bottomPanelHeight }}>
                   {/* Tab Bar */}
-                  <div className="flex items-center border-b border-border bg-surface-elevated px-2 sticky top-0 z-10">
+                  <div className="flex flex-shrink-0 overflow-x-auto items-center border-b border-border bg-surface-elevated px-2 sticky top-0 z-10">
                     {/* Logs Tab */}
                     <button
                       className={`px-3 py-2 text-xs font-medium flex items-center gap-2 border-b-2 transition-colors ${
@@ -1997,6 +2087,7 @@ tests:
                           ? 'border-primary text-primary'
                           : 'border-transparent text-text-tertiary hover:text-text-secondary'
                       }`}
+                      aria-pressed={bottomPanelTab === 'logs'}
                       onClick={() => setBottomPanelTab('logs')}
                     >
                       <Terminal size={12} />
@@ -2016,6 +2107,7 @@ tests:
                               ? 'border-primary text-primary'
                               : 'border-transparent text-text-tertiary hover:text-text-secondary'
                           }`}
+                          aria-pressed={bottomPanelTab === 'results'}
                           onClick={() => setBottomPanelTab('results')}
                         >
                           <CheckCircle size={12} />
@@ -2040,6 +2132,7 @@ tests:
                           ? 'border-primary text-primary'
                           : 'border-transparent text-text-tertiary hover:text-text-secondary'
                       }`}
+                      aria-pressed={bottomPanelTab === 'dashboard'}
                       onClick={() => setBottomPanelTab('dashboard')}
                     >
                       <TrendingUp size={12} />
@@ -2055,6 +2148,7 @@ tests:
                           ? 'border-primary text-primary'
                           : 'border-transparent text-text-tertiary hover:text-text-secondary'
                       }`}
+                      aria-pressed={bottomPanelTab === 'history'}
                       onClick={() => setBottomPanelTab('history')}
                     >
                       <History size={12} />
@@ -2123,7 +2217,7 @@ tests:
                             </div>
 
                             {/* Cost + Duration charts */}
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="grid sm:grid-cols-2 gap-3">
                               <div className="bg-surface-elevated rounded-lg p-3 border border-border">
                                 <div className="text-xs font-medium text-text-secondary mb-2">Cost per Run ($)</div>
                                 <ResponsiveContainer width="100%" height={90}>
@@ -2150,7 +2244,7 @@ tests:
 
                             {/* Model breakdown */}
                             {dashboardData.modelBreakdown.length > 0 && (
-                              <div className="bg-surface-elevated rounded-lg border border-border overflow-hidden">
+                              <div className="bg-surface-elevated rounded-lg border border-border overflow-x-auto">
                                 <div className="px-3 py-2 text-xs font-medium text-text-secondary border-b border-border">Model Breakdown</div>
                                 <table className="w-full text-xs">
                                   <thead>
@@ -2193,8 +2287,8 @@ tests:
                         ) : (
                           <>
                             {/* Filter row */}
-                            <div className="flex-shrink-0 flex items-center gap-2 px-3 py-1.5 bg-surface border-b border-border">
-                              <div className="relative flex-1 max-w-sm">
+                            <div className="flex-shrink-0 flex flex-wrap items-center gap-2 px-3 py-1.5 bg-surface border-b border-border max-h-[45%] overflow-auto">
+                              <div className="relative flex-1 max-w-sm min-w-[130px]">
                                 <Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-text-disabled pointer-events-none" />
                                 <input
                                   type="text"
@@ -2257,6 +2351,7 @@ tests:
                                     {historySelectMode && (
                                       <th className="py-2 px-3">
                                         <input type="checkbox" className="accent-primary"
+                                          aria-label="Select all filtered runs"
                                           checked={filteredHistory.length > 0 && filteredHistory.every(r => selectedRunIds.has(r.run_id))}
                                           onChange={(e) => { if (e.target.checked) { setSelectedRunIds(new Set(filteredHistory.map(r => r.run_id))) } else { setSelectedRunIds(new Set()) } }}
                                         />
@@ -2292,13 +2387,16 @@ tests:
                                         >
                                           {historySelectMode && (
                                             <td className="py-2 px-3" onClick={e => e.stopPropagation()}>
-                                              <input type="checkbox" className="accent-primary" checked={isSelected}
+                                              <input type="checkbox" className="accent-primary" aria-label={`Select run ${run.run_id}`} checked={isSelected}
                                                 onChange={() => setSelectedRunIds(prev => { const n = new Set(prev); n.has(run.run_id) ? n.delete(run.run_id) : n.add(run.run_id); return n })}
                                               />
                                             </td>
                                           )}
                                           <td className="py-2 px-3 text-text-secondary">
-                                            {new Date(run.timestamp).toLocaleDateString()} {new Date(run.timestamp).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                                            <button type="button" className="text-left" aria-expanded={isExpanded}
+                                              disabled={historySelectMode}>
+                                              {new Date(run.timestamp).toLocaleDateString()} {new Date(run.timestamp).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                                            </button>
                                           </td>
                                           <td className="py-2 px-3">
                                             <span className="px-1.5 py-0.5 rounded text-[10px] bg-blue-500/20 text-blue-400">{run.provider}</span>
@@ -2377,7 +2475,7 @@ tests:
                     {bottomPanelTab === 'results' && (pinnedHistoryRun || testResults) && (() => {
                       const displayResults = pinnedHistoryRun || testResults
                       return (
-                        <div className="h-full flex flex-col">
+                        <div className="h-full flex flex-col overflow-auto">
                           {pinnedHistoryRun && (
                             <div className="px-4 py-2 flex items-center gap-3 text-xs bg-primary/10 border-b border-primary/20">
                               <History size={12} className="text-primary flex-shrink-0" />
@@ -2394,14 +2492,14 @@ tests:
                                 className="px-2 py-0.5 rounded text-[11px] text-primary hover:bg-primary/20 transition">Unpin</button>
                             </div>
                           )}
-                          <div className="px-4 py-2 bg-surface-elevated/50 flex items-center gap-6 text-xs border-b border-border/50">
+                          <div className="px-4 py-2 bg-surface-elevated/50 flex flex-wrap items-center gap-3 text-xs border-b border-border/50">
                             <StatusCounts results={displayResults.results} summary={displayResults.summary} />
                             {(() => {
                               const cost = displayResults.summary?.total_cost ?? displayResults.summary?.total_cost_usd ?? displayResults.metadata?.total_cost ?? 0
                               return cost > 0 ? <div className="flex items-center gap-2"><span className="text-text-tertiary">Cost:</span><span className="font-mono text-text-secondary">${cost.toFixed(4)}</span></div> : null
                             })()}
                           </div>
-                          <div className="flex-1 overflow-auto p-3">
+                          <div className="flex-1 min-h-[120px] overflow-auto p-3">
                             {displayResults.results?.length > 0 ? (
                               <div className="space-y-2">
                                 {displayResults.results.map((result, idx) => (
@@ -2433,7 +2531,7 @@ tests:
               )}
 
               {/* Visual Test Execution Status - floating indicator */}
-              {running && (
+              {!compact && running && (
                 <div className="absolute top-2 right-2 z-10">
                   <TestStatusIndicator
                     current={runningTests.current}
@@ -2466,7 +2564,7 @@ tests:
 
 
               {/* All LLMs Results Panel */}
-              {allLlmsResults && Object.keys(allLlmsResults).length > 0 && !running && (
+              {(!compact || pane === 'results') && allLlmsResults && Object.keys(allLlmsResults).length > 0 && !running && (
                 <div className="h-[280px] flex-shrink-0 border-t border-border overflow-hidden flex flex-col bg-surface">
                   <div className="px-4 py-3 border-b border-border bg-surface-elevated flex items-center justify-between">
                     <div className="flex items-center gap-3">
@@ -2567,11 +2665,12 @@ tests:
         <TestCaseWizard
           onComplete={async (filename, yamlContent) => {
             try {
-              await fetch('/api/tests', {
+              const created = await fetch('/api/tests', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ filename, content: yamlContent }),
               })
+              if (!created.ok) throw new Error('Create failed')
               setShowTestWizard(false)
               loadTestFiles()
               openTestFile(filename)

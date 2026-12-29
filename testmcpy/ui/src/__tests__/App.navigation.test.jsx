@@ -1,5 +1,6 @@
 import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { createBrowserRouter, RouterProvider } from 'react-router-dom'
 import App from '../App'
 
 // Pages are large and fetch on mount; navigation is what is under test here.
@@ -75,7 +76,7 @@ afterEach(() => {
 })
 
 async function renderApp() {
-  render(<App />)
+  render(<RouterProvider router={createBrowserRouter([{ path: '*', element: <App /> }])} />)
   await screen.findByText('Reports page')
 }
 

@@ -425,3 +425,75 @@
     min-width: 44px;
   }
 }
+
+/* Test workspace: a fixed action row above independently scrolling panes. */
+.test-compact {
+  overflow-wrap: anywhere;
+}
+.test-compact :is(button, select, input:not([type=checkbox]), label:has(input[type=checkbox])) {
+  min-height: 44px;
+  min-width: 44px;
+}
+.test-compact :is(input:not([type=checkbox]), textarea, select) {
+  max-width: 100%;
+  font-size: 16px;
+}
+.test-compact :focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.test-compact [data-sidebar] {
+  overflow: auto;
+}
+.test-compact [data-sidebar] .truncate {
+  white-space: normal;
+}
+.test-compact [data-sidebar] button,
+.test-compact [aria-label="Close file"] {
+  opacity: 1;
+}
+.test-compact button:disabled {
+  opacity: .55;
+}
+.test-compact .editor-strip {
+  flex-direction: column;
+}
+.test-compact .editor-file {
+  height: 44px;
+  max-width: none;
+}
+.test-compact .editor-actions {
+  padding: 0 4px;
+  gap: 4px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.test-compact .test-header button {
+  padding: 0 6px;
+  justify-content: center;
+}
+.test-compact .test-header button:not([aria-label]) svg {
+  display: none;
+}
+.test-compact .contract-editor div.flex {
+  flex-wrap: wrap;
+}
+.test-compact .contract-editor input[aria-label="Test name"] {
+  flex-basis: 65%;
+}
+.test-compact [data-bottom-panel] pre {
+  max-width: 100%;
+  overflow: auto;
+}
+
+.test-compact .contract-value {
+  flex-basis: 100%;
+}
+.test-compact[data-short] .editor-file {
+  display: none;
+}
+.test-compact [data-bottom-panel] td input[type=checkbox],
+.test-compact [data-bottom-panel] th input[type=checkbox] {
+  width: 44px;
+  height: 44px;
+}

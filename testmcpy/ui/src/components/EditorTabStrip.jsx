@@ -17,9 +17,9 @@ export default function EditorTabStrip({
   rightSlot = null,
 }) {
   return (
-    <div className="flex-shrink-0 flex items-stretch border-b border-border bg-surface">
+    <div className="editor-strip flex-shrink-0 flex items-stretch border-b border-border bg-surface">
       <div
-        className="group relative flex items-center gap-2 px-3 h-9 bg-surface-elevated border-r border-border max-w-md min-w-0"
+        className="editor-file group relative flex items-center gap-2 px-3 h-9 bg-surface-elevated border-r border-border max-w-md min-w-0"
         title={pathSubtitle || filename}
       >
         {/* Active-tab underline */}
@@ -60,7 +60,7 @@ export default function EditorTabStrip({
 
       <div className="flex-1" />
 
-      {rightSlot && <div className="flex items-center gap-2 px-3">{rightSlot}</div>}
+      {rightSlot && <div className="editor-actions flex items-center gap-2 px-3">{rightSlot}</div>}
     </div>
   )
 }

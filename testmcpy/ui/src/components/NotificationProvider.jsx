@@ -29,7 +29,7 @@ function Toast({ toast, onDismiss }) {
       role="alert"
     >
       <Icon size={18} className="flex-shrink-0 mt-0.5" />
-      <div className="flex-1 min-w-0">
+      <div className="flex-1 min-w-0 [overflow-wrap:anywhere] max-h-[35vh] overflow-auto">
         {toast.title && (
           <p className="text-sm font-semibold text-text-primary">{toast.title}</p>
         )}
@@ -37,7 +37,7 @@ function Toast({ toast, onDismiss }) {
       </div>
       <button
         onClick={() => onDismiss(toast.id)}
-        className="flex-shrink-0 p-0.5 rounded hover:bg-surface-hover text-text-tertiary hover:text-text-primary transition-colors"
+        className="flex-shrink-0 coarse-touch-square p-0.5 rounded hover:bg-surface-hover text-text-tertiary hover:text-text-primary transition-colors"
         aria-label="Dismiss notification"
       >
         <X size={14} />
