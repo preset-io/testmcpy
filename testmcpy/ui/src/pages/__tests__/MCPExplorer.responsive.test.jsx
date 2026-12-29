@@ -75,6 +75,24 @@ it('keeps search and inputs across resize and exits one dialog at a time without
   expect(writes()).toHaveLength(0)
 })
 
+it('handles each native cancel once, from Debug back to details and then the tool list', async () => {
+  const user = await openExplorer()
+  await user.click(button(tool.name))
+  await user.click(button('Debug'))
+  await user.type(screen.getByRole('textbox', { name: /region/ }), 'North')
+
+  // jsdom does not translate Escape into the browser's dialog cancel event.
+  for (const name of ['Debug tool', 'Tool details']) {
+    const dialog = screen.getByRole('dialog', { name })
+    const cancel = new Event('cancel', { cancelable: true })
+    fireEvent(dialog, cancel)
+    expect(cancel.defaultPrevented).toBe(true)
+    expect(dialog).not.toBeInTheDocument()
+  }
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(writes()).toHaveLength(0)
+})
+
 it('calls only on explicit activation in list view and preserves the form above a tool error', async () => {
   const user = await openExplorer()
   await user.click(screen.getByTitle('List view'))
