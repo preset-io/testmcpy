@@ -5,6 +5,16 @@ All notable changes to testmcpy will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.24]
+
+### Fixed
+
+- Send only the current user prompt from the assistant provider's completion
+  payload. Conversation-backed endpoints consume the last message; replaying
+  client history could exceed ten-message or aggregate-content request limits.
+  Other providers retain history replay. Stateless assistant subclasses that
+  need full history can override `_build_completions_payload`.
+
 ## [Unreleased]
 
 ### Added
