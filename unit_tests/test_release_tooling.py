@@ -1209,8 +1209,43 @@ def test_dependency_gate_downloads_only_wheels_without_dependencies(tmp_path: Pa
     assert result.returncode == 0, result.stdout + result.stderr
     args = shlex.split(calls[0])
     assert args[:3] == ["-m", "pip", "download"]
+    assert args[args.index("--python-version") + 1] == "3.12"
+    assert "--ignore-requires-python" not in args
     assert "--no-deps" in args
     assert "--only-binary=:all:" in args, "sdist build backends must not run in the OIDC job"
+
+
+def _download_probe_offline(tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    """Run the workflow's actual pip command against local distributions only."""
+    gate = _step_run("publish", "Verify the probe dependency is installable from PyPI")
+    command = next(line.strip() for line in gate.splitlines() if "-m pip download" in line)
+    args = shlex.split(command.removeprefix("if ").removesuffix("; then"))
+    args[0] = sys.executable
+    args[args.index("--dest") + 1] = str(tmp_path / "downloads")
+    args[-1] = "testmcpy-oauth-probe==0.1.0"
+    args.extend(["--no-index", "--find-links", str(tmp_path)])
+    return subprocess.run(args, capture_output=True, text=True, timeout=60)
+
+
+@pytest.mark.parametrize(
+    ("requires_python", "compatible"), [(">=3.12,<3.13", True), (">=3.13", False)]
+)
+def test_dependency_gate_checks_requires_python_for_312(
+    tmp_path: Path, requires_python: str, compatible: bool
+) -> None:
+    stem = "testmcpy_oauth_probe-0.1.0"
+    wheel = tmp_path / f"{stem}-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr(
+            f"{stem}.dist-info/METADATA",
+            "Metadata-Version: 2.1\nName: testmcpy-oauth-probe\nVersion: 0.1.0\n"
+            f"Requires-Python: {requires_python}\n",
+        )
+        archive.writestr(f"{stem}.dist-info/WHEEL", "Wheel-Version: 1.0\nTag: py3-none-any\n")
+
+    result = _download_probe_offline(tmp_path)
+    assert (result.returncode == 0) == compatible, result.stdout + result.stderr
+    assert (tmp_path / "downloads" / wheel.name).exists() == compatible
 
 
 def test_dependency_gate_rejects_a_source_only_probe_without_running_its_backend(
@@ -1233,16 +1268,7 @@ def test_dependency_gate_rejects_a_source_only_probe_without_running_its_backend
             info.size = len(payload)
             sdist.addfile(info, io.BytesIO(payload))
 
-    # Execute the actual workflow's pip command against an offline, source-only
-    # index. The other gate tests exercise its surrounding retry shell.
-    gate = _step_run("publish", "Verify the probe dependency is installable from PyPI")
-    command = next(line.strip() for line in gate.splitlines() if "-m pip download" in line)
-    args = shlex.split(command.removeprefix("if ").removesuffix("; then"))
-    args[0] = sys.executable
-    args[args.index("--dest") + 1] = str(tmp_path / "downloads")
-    args[-1] = "testmcpy-oauth-probe==0.1.0"
-    args.extend(["--no-index", "--find-links", str(tmp_path)])
-    result = subprocess.run(args, capture_output=True, text=True, timeout=60)
+    result = _download_probe_offline(tmp_path)
     assert result.returncode != 0, "a source-only probe must fail closed"
     assert not marker.exists(), result.stdout + result.stderr
     assert "No matching distribution found" in result.stderr

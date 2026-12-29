@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.24] - 2026-12-29
+
+This entry covers all changes since 0.11.22. The v0.11.23 tag was created,
+but testmcpy 0.11.23 was never published to PyPI.
+
+### Fixed
+- The release workflow now checks the exact OAuth probe wheel against Python
+  3.12, so a newer runner Python no longer rejects a compatible release.
+
 ### Added
 - Direct tool-contract tests: a test with a `tool_call` block (exact tool name,
   arguments, timeout) and declarative `expect` assertions (`exists`, `type`,
