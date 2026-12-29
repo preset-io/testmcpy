@@ -14,6 +14,7 @@ import {
   ChevronDown,
   ChevronRight
 } from 'lucide-react'
+import ExplorerDialog from './ExplorerDialog'
 import ReactJson from '@microlink/react-json-view'
 import { useEditorTheme } from '../hooks/useEditorTheme'
 
@@ -21,7 +22,7 @@ import { useEditorTheme } from '../hooks/useEditorTheme'
  * TraceVisualization - Timeline showing tool execution steps
  */
 function TraceVisualization({ trace, currentStep }) {
-  if (!trace || trace.steps.length === 0) return null
+  if (!trace?.steps?.length) return null
 
   const steps = [
     { label: 'Request Prepared', icon: ArrowRight },
@@ -139,6 +140,7 @@ function ParameterForm({ schema, values, onChange }) {
       if (paramInfo.enum) {
         return (
           <select
+            id={`debug-${paramName}`}
             value={value}
             onChange={(e) => handleChange(paramName, e.target.value)}
             className="input w-full"
@@ -156,6 +158,7 @@ function ParameterForm({ schema, values, onChange }) {
 
       return (
         <input
+          id={`debug-${paramName}`}
           type="text"
           value={value}
           onChange={(e) => handleChange(paramName, e.target.value)}
@@ -170,6 +173,7 @@ function ParameterForm({ schema, values, onChange }) {
     if (type === 'number' || type === 'integer') {
       return (
         <input
+          id={`debug-${paramName}`}
           type="number"
           value={value}
           onChange={(e) => handleChange(paramName, parseFloat(e.target.value))}
@@ -185,8 +189,9 @@ function ParameterForm({ schema, values, onChange }) {
     // Boolean input
     if (type === 'boolean') {
       return (
-        <div className="flex items-center gap-2">
+        <label className="boolean-field inline-flex items-center gap-2">
           <input
+            id={`debug-${paramName}`}
             type="checkbox"
             checked={value === true}
             onChange={(e) => handleChange(paramName, e.target.checked)}
@@ -195,7 +200,7 @@ function ParameterForm({ schema, values, onChange }) {
           <span className="text-sm text-text-secondary">
             {value ? 'True' : 'False'}
           </span>
-        </div>
+        </label>
       )
     }
 
@@ -205,6 +210,7 @@ function ParameterForm({ schema, values, onChange }) {
 
       return (
         <textarea
+          id={`debug-${paramName}`}
           value={jsonValue}
           onChange={(e) => {
             try {
@@ -226,6 +232,7 @@ function ParameterForm({ schema, values, onChange }) {
     // Fallback
     return (
       <input
+        id={`debug-${paramName}`}
         type="text"
         value={value}
         onChange={(e) => handleChange(paramName, e.target.value)}
@@ -243,7 +250,7 @@ function ParameterForm({ schema, values, onChange }) {
 
         return (
           <div key={paramName}>
-            <label className="block text-sm font-medium text-text-secondary mb-1.5">
+            <label htmlFor={`debug-${paramName}`} className="block text-sm font-medium text-text-secondary mb-1.5">
               {paramName}
               {required && (
                 <span className="ml-1.5 text-xs text-error">*</span>
@@ -267,7 +274,7 @@ function ParameterForm({ schema, values, onChange }) {
 /**
  * Main ToolDebugModal component
  */
-function ToolDebugModal({ tool, profile, onClose }) {
+function ToolDebugModal({ tool, profile, onClose, backLabel }) {
   const { jsonTheme } = useEditorTheme()
   const [parameters, setParameters] = useState({})
   const [loading, setLoading] = useState(false)
@@ -317,10 +324,10 @@ function ToolDebugModal({ tool, profile, onClose }) {
         throw new Error(data.detail || 'Failed to call tool')
       }
 
+      if (data.success === false) setError(data.error || 'Tool call failed')
       setResult(data)
       setExpandedSections(new Set(['response', 'trace']))
     } catch (err) {
-      console.error('Tool debug error:', err)
       setError(err.message)
     } finally {
       setLoading(false)
@@ -366,15 +373,28 @@ function ToolDebugModal({ tool, profile, onClose }) {
   }
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-0 sm:p-4">
-      <div className="bg-surface rounded-none sm:rounded-xl border border-border shadow-2xl sm:max-w-xl md:max-w-2xl lg:max-w-4xl w-full h-full sm:h-auto max-h-full sm:max-h-[90vh] flex flex-col">
+    <ExplorerDialog label="Debug tool" onClose={onClose}>
+      <div className="bg-surface rounded-none sm:rounded-xl border border-border shadow-2xl sm:max-w-xl md:max-w-2xl lg:max-w-4xl w-full h-full sm:h-auto max-h-full sm:max-h-[90dvh] flex flex-col">
         {/* Header */}
-        <div className="flex items-start justify-between p-4 md:p-6 border-b border-border">
+        <div className="flex items-center justify-between px-4 py-2 md:px-6 md:py-4 border-b border-border">
           <div className="flex-1 min-w-0">
             <h2 className="text-xl font-bold text-text-primary flex items-center gap-2">
               <Play className="text-primary" size={24} />
               Debug Tool
             </h2>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-2 hover:bg-surface-hover rounded-lg transition-colors flex-shrink-0"
+            aria-label={backLabel}
+          >
+            <X size={20} className="text-text-tertiary" />
+          </button>
+        </div>
+
+        {/* Content */}
+        <div className="flex-1 overflow-auto overscroll-contain p-4 md:p-6 space-y-4 md:space-y-6">
+          <div>
             <p className="text-sm text-text-secondary mt-1 font-mono">
               {tool.name}
             </p>
@@ -384,17 +404,6 @@ function ToolDebugModal({ tool, profile, onClose }) {
               </p>
             )}
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-surface-hover rounded-lg transition-colors flex-shrink-0"
-            aria-label="Close"
-          >
-            <X size={20} className="text-text-tertiary" />
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="flex-1 overflow-auto p-4 md:p-6 space-y-4 md:space-y-6">
           {/* Parameter Form */}
           <div>
             <h3 className="text-sm font-semibold text-text-secondary mb-3">
@@ -408,8 +417,9 @@ function ToolDebugModal({ tool, profile, onClose }) {
           </div>
 
           {/* Call Button */}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
+              type="button"
               onClick={handleCallTool}
               disabled={loading}
               className="btn btn-primary flex items-center gap-2"
@@ -430,6 +440,7 @@ function ToolDebugModal({ tool, profile, onClose }) {
             {result && (
               <>
                 <button
+                  disabled={result.response == null}
                   onClick={handleCopyResponse}
                   className="btn btn-secondary flex items-center gap-2"
                 >
@@ -458,7 +469,7 @@ function ToolDebugModal({ tool, profile, onClose }) {
 
           {/* Error Display */}
           {error && (
-            <div className="bg-error/10 border border-error/30 rounded-lg p-4">
+            <div role="alert" className="bg-error/10 border border-error/30 rounded-lg p-4">
               <div className="flex items-start gap-3">
                 <AlertCircle className="text-error flex-shrink-0 mt-0.5" size={20} />
                 <div className="flex-1">
@@ -480,9 +491,10 @@ function ToolDebugModal({ tool, profile, onClose }) {
           )}
 
           {/* Response Display */}
-          {result && (
+          {result?.response != null && (
             <div>
               <button
+                aria-expanded={expandedSections.has('response')}
                 onClick={() => toggleSection('response')}
                 className="w-full flex items-center justify-between p-3 bg-surface-elevated rounded-lg border border-border hover:bg-surface-hover transition-colors mb-2"
               >
@@ -528,6 +540,7 @@ function ToolDebugModal({ tool, profile, onClose }) {
           {result && (
             <div>
               <button
+                aria-expanded={expandedSections.has('request')}
                 onClick={() => toggleSection('request')}
                 className="w-full flex items-center justify-between p-3 bg-surface-elevated rounded-lg border border-border hover:bg-surface-hover transition-colors mb-2"
               >
@@ -555,7 +568,7 @@ function ToolDebugModal({ tool, profile, onClose }) {
                     <div className="text-xs font-semibold text-text-tertiary mb-1">
                       Parameters
                     </div>
-                    <pre className="text-sm font-mono text-text-primary bg-surface-elevated p-3 rounded border border-border overflow-auto">
+                    <pre tabIndex={0} className="text-sm font-mono text-text-primary bg-surface-elevated p-3 rounded border border-border overflow-auto">
                       {JSON.stringify(parameters, null, 2)}
                     </pre>
                   </div>
@@ -565,7 +578,7 @@ function ToolDebugModal({ tool, profile, onClose }) {
           )}
         </div>
       </div>
-    </div>
+    </ExplorerDialog>
   )
 }
 
