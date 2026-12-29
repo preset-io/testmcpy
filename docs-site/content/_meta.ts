@@ -4,7 +4,12 @@ export default {
     type: 'page',
     display: 'hidden', // Hide from sidebar
     theme: {
-      layout: 'raw', // Full page layout without sidebars
+      layout: 'full',
+      sidebar: false,
+      toc: false,
+      pagination: false,
+      breadcrumb: false,
+      timestamp: false,
     },
   },
   'getting-started': 'Getting Started',
