@@ -9,7 +9,7 @@ import yaml
 # read-only mount (e.g. Docker `:ro` bind mounts of mcp_services.yaml /
 # llm_providers.yaml). Mirrors the `.testmcpy/storage.db` convention
 # from `testmcpy/db.py` so a single named volume covers DB + config
-# writes. SC-108367 #3.
+# writes.
 _PERSISTENT_DIR_NAME = ".testmcpy"
 
 
@@ -26,7 +26,7 @@ def get_mcp_config_path() -> Path:
 
     Returns the persistent fallback (``.testmcpy/.mcp_services.yaml``)
     when it exists from a previous save, otherwise the standard CWD or
-    ancestor lookup. SC-108367 #3.
+    ancestor lookup.
     """
     # Read path: don't materialise .testmcpy/ just to look for the file.
     fallback = _persistent_dir_path() / ".mcp_services.yaml"
