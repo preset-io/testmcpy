@@ -64,8 +64,8 @@ def baseline_save(
     )
 
     async def _run():
-        from testmcpy.server.helpers.mcp_config import load_mcp_yaml
-        from testmcpy.server.state import get_or_create_mcp_client
+        from testmcpy.mcp_config import load_mcp_yaml
+        from testmcpy.profile_clients import get_or_create_mcp_client
         from testmcpy.src.baseline import BaselineStore
         from testmcpy.src.test_runner import TestRunner
 
@@ -194,8 +194,8 @@ def baseline_compare(
     )
 
     async def _run():
-        from testmcpy.server.helpers.mcp_config import load_mcp_yaml
-        from testmcpy.server.state import get_or_create_mcp_client
+        from testmcpy.mcp_config import load_mcp_yaml
+        from testmcpy.profile_clients import get_or_create_mcp_client
         from testmcpy.src.baseline import BaselineStore
         from testmcpy.src.test_runner import TestRunner
 

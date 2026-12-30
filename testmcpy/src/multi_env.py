@@ -91,7 +91,7 @@ class MultiEnvironmentRunner:
         For each environment: load MCP profile, create a TestRunner with the
         profile's MCP client, run all tests, and collect aggregated results.
         """
-        from testmcpy.server.state import get_or_create_mcp_client
+        from testmcpy.profile_clients import get_or_create_mcp_client
 
         self._env_results = []
 

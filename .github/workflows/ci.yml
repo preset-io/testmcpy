@@ -57,6 +57,32 @@ jobs:
           files: ./coverage.xml
           fail_ci_if_error: false
 
+  base-wheel:
+    name: Base wheel CLI (no server extra)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install only the built wheel and its runtime dependencies
+        run: |
+          python -m pip wheel --no-deps . -w "$RUNNER_TEMP/wheels"
+          python -m venv "$RUNNER_TEMP/base"
+          "$RUNNER_TEMP/base/bin/pip" install "$RUNNER_TEMP"/wheels/testmcpy-*.whl
+          "$RUNNER_TEMP/base/bin/pip" check
+      - name: Run loopback tool contracts outside the checkout
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/contracts.XXXXXX")
+          cp scripts/smoke_base_wheel.py examples/tool-contracts/{fake_server.py,tool-contracts.yaml} "$work/"
+          cd "$work"
+          mkdir home
+          env -i HOME="$work/home" PATH="$RUNNER_TEMP/base/bin:/usr/bin:/bin" python smoke_base_wheel.py
+
   oauth-probe-package:
     name: Headless OAuth probe package
     runs-on: ubuntu-latest
