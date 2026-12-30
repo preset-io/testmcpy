@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.25] - 2026-12-30
+
+### Fixed
+- `testmcpy run` works again with a base install. Direct tool contracts and
+  MCP profile selection no longer require FastAPI or the `server` extra.
+
 ## [0.11.24] - 2026-12-29
 
 This entry covers all changes since 0.11.22. The v0.11.23 tag was created,
