@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.11.25] - 2026-12-30
+## [0.11.26] - 2026-12-30
+
+This entry covers changes since 0.11.24. The v0.11.25 tag was created,
+but the release workflow was canceled before publication to PyPI.
 
 ### Fixed
 - `testmcpy run` works again with a base install. Direct tool contracts and
   MCP profile selection no longer require FastAPI or the `server` extra.
+
+### Changed
+- Updated the web UI dependency `js-yaml` from 4.3.2 to 4.3.3.
 
 ## [0.11.24] - 2026-12-29
 
