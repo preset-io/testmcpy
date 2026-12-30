@@ -3,6 +3,7 @@
 import asyncio
 import json
 import uuid
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Optional
 
@@ -446,8 +447,8 @@ def run(
 
     async def run_tests():
         # Import test runner
-        from testmcpy.server.helpers.mcp_config import load_mcp_yaml
-        from testmcpy.server.state import get_or_create_mcp_client
+        from testmcpy.mcp_config import load_mcp_yaml
+        from testmcpy.profile_clients import get_or_create_mcp_client
         from testmcpy.src.test_runner import TestCase, TestRunner
 
         # Get authenticated MCP client.
@@ -878,8 +879,8 @@ def run(
             except OSError as e:
                 console.print(f"[dim]Note: Could not write .done marker: {e}[/dim]")
 
-        # Always auto-save results to tests/.results/ so the UI can see them
-        try:
+        def save_ui_results():
+            """Persist UI history only when the optional server is installed."""
             from testmcpy.server.routers.results import save_test_run_to_file
 
             test_file_rel = (
@@ -933,6 +934,10 @@ def run(
                 tmp_path.replace(sidecar_path)
             except OSError as e:
                 console.print(f"[dim]Note: Could not write sidecar JSON: {e}[/dim]")
+
+        try:
+            if find_spec("fastapi") is not None:
+                save_ui_results()
         except (ImportError, OSError) as e:
             console.print(f"[dim]Note: Could not auto-save results for UI: {e}[/dim]")
 
@@ -1811,8 +1816,8 @@ def compare(
         console.print(f"  [dim]• {mc.name}[/dim]")
 
     async def run_comparison():
-        from testmcpy.server.helpers.mcp_config import load_mcp_yaml
-        from testmcpy.server.state import get_or_create_mcp_client
+        from testmcpy.mcp_config import load_mcp_yaml
+        from testmcpy.profile_clients import get_or_create_mcp_client
         from testmcpy.src.test_runner import TestCase
 
         # Get authenticated MCP client

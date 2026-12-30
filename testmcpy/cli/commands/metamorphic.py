@@ -73,8 +73,8 @@ def metamorphic(
     )
 
     async def run_metamorphic():
-        from testmcpy.server.helpers.mcp_config import load_mcp_yaml
-        from testmcpy.server.state import get_or_create_mcp_client
+        from testmcpy.mcp_config import load_mcp_yaml
+        from testmcpy.profile_clients import get_or_create_mcp_client
         from testmcpy.src.metamorphic import (
             BUILTIN_RELATIONS,
             MetamorphicTester,
