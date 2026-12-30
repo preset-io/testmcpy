@@ -2,17 +2,19 @@
 Global state and helper functions for the testmcpy API.
 """
 
-import asyncio
 import copy
-from pathlib import Path
 from typing import Any
 
-import yaml
-from fastapi import HTTPException, WebSocket
+from fastapi import WebSocket
 
 from testmcpy.auth_flow_recorder import AuthFlowRecorder
 from testmcpy.config import get_config
-from testmcpy.mcp_profiles import load_profile
+from testmcpy.profile_clients import get_mcp_client_for_server as get_mcp_client_for_server
+from testmcpy.profile_clients import get_mcp_clients_for_profile as get_mcp_clients_for_profile
+from testmcpy.profile_clients import get_or_create_mcp_client as get_or_create_mcp_client
+from testmcpy.profile_clients import mcp_clients as mcp_clients
+from testmcpy.server.helpers.mcp_config import get_mcp_config_path as get_mcp_config_path
+from testmcpy.server.helpers.mcp_config import load_mcp_yaml as load_mcp_yaml
 from testmcpy.src.mcp_client import MCPClient
 
 
@@ -31,41 +33,8 @@ class TimeoutConfig:
 # Global state
 config = get_config()
 mcp_client: MCPClient | None = None  # Default MCP client (for backwards compat)
-mcp_clients: dict[str, MCPClient] = {}  # Cache of MCP clients by "{profile_id}:{mcp_name}"
-# Per-key locks to prevent concurrent OAuth flows for the same server.
-# Without this, multiple Explorer API calls arriving simultaneously each
-# trigger a separate browser popup before any one completes and caches.
-_client_init_locks: dict[str, asyncio.Lock] = {}
 active_websockets: list[WebSocket] = []
 auth_flow_recorder = AuthFlowRecorder()  # Global auth flow recorder instance
-
-
-def get_mcp_config_path() -> Path:
-    """Get path to .mcp_services.yaml file. Prefers the writable
-    persistent fallback at ``.testmcpy/.mcp_services.yaml`` when it
-    exists (SC-108367 #3) — see ``helpers/mcp_config.py`` for the
-    single source of truth on resolution."""
-    from testmcpy.server.helpers.mcp_config import (
-        get_mcp_config_path as _shared_path,
-    )
-
-    return _shared_path()
-
-
-def load_mcp_yaml() -> dict[str, Any]:
-    """Load MCP configuration from YAML file with error handling."""
-    config_path = get_mcp_config_path()
-    if not config_path.exists():
-        return {"default": "local-dev", "profiles": {}}
-
-    try:
-        with open(config_path) as f:
-            data = yaml.safe_load(f)
-            return data or {"default": "local-dev", "profiles": {}}
-    except yaml.YAMLError as e:
-        raise HTTPException(status_code=500, detail=f"Failed to parse YAML configuration: {str(e)}")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to load configuration file: {str(e)}")
 
 
 def validate_config(config_data: dict[str, Any]):
@@ -223,139 +192,6 @@ def generate_profile_id(name: str, existing_ids: list[str]) -> str:
         counter += 1
 
     return profile_id
-
-
-async def get_mcp_clients_for_profile(profile_id: str) -> list[tuple[str, MCPClient]]:
-    """
-    Get or create MCP clients for all MCP servers in a profile.
-
-    Returns:
-        List of tuples (mcp_name, MCPClient) for all MCPs in the profile
-    """
-    global mcp_clients
-
-    # Load profile
-    profile = load_profile(profile_id)
-    if not profile:
-        raise ValueError(f"Profile '{profile_id}' not found in .mcp_services.yaml")
-
-    clients = []
-
-    # Handle case where profile has no MCPs (backward compatibility check)
-    if not profile.mcps:
-        raise ValueError(f"Profile '{profile_id}' has no MCP servers configured")
-
-    # Initialize a client for each MCP server in the profile
-    for mcp_server in profile.mcps:
-        cache_key = f"{profile_id}:{mcp_server.name}"
-
-        # Return cached client if exists
-        if cache_key in mcp_clients:
-            clients.append((mcp_server.name, mcp_clients[cache_key]))
-            continue
-
-        # Acquire a per-key lock so concurrent requests don't each
-        # trigger a separate OAuth browser popup for the same server.
-        if cache_key not in _client_init_locks:
-            _client_init_locks[cache_key] = asyncio.Lock()
-
-        async with _client_init_locks[cache_key]:
-            # Re-check after acquiring lock — another request may have
-            # finished initializing while we waited.
-            if cache_key in mcp_clients:
-                clients.append((mcp_server.name, mcp_clients[cache_key]))
-                continue
-
-            # Create client with auth configuration
-            auth_dict = mcp_server.auth.to_dict()
-            client = MCPClient(mcp_server.mcp_url, auth=auth_dict)
-            await client.initialize()
-
-            # Cache the client
-            mcp_clients[cache_key] = client
-            clients.append((mcp_server.name, client))
-            print(
-                f"MCP client initialized for profile '{profile_id}', MCP '{mcp_server.name}' at {mcp_server.mcp_url}"
-            )
-
-    return clients
-
-
-async def get_mcp_client_for_server(profile_id: str, mcp_name: str) -> MCPClient | None:
-    """
-    Get or create MCP client for a specific MCP server in a profile.
-
-    Args:
-        profile_id: The profile ID
-        mcp_name: The name of the specific MCP server within the profile
-
-    Returns:
-        MCPClient instance or None if not found
-    """
-    global mcp_clients
-
-    # Load profile
-    profile = load_profile(profile_id)
-    if not profile:
-        print(f"Profile '{profile_id}' not found")
-        return None
-
-    # Find the specific MCP server
-    mcp_server = None
-    for server in profile.mcps:
-        if server.name == mcp_name:
-            mcp_server = server
-            break
-
-    if not mcp_server:
-        print(f"MCP server '{mcp_name}' not found in profile '{profile_id}'")
-        return None
-
-    # Check cache
-    cache_key = f"{profile_id}:{mcp_server.name}"
-    if cache_key in mcp_clients:
-        return mcp_clients[cache_key]
-
-    # Acquire a per-key lock so concurrent requests don't each
-    # trigger a separate OAuth browser popup for the same server.
-    if cache_key not in _client_init_locks:
-        _client_init_locks[cache_key] = asyncio.Lock()
-
-    async with _client_init_locks[cache_key]:
-        # Re-check after acquiring lock
-        if cache_key in mcp_clients:
-            return mcp_clients[cache_key]
-
-        # Create client with auth configuration
-        auth_dict = mcp_server.auth.to_dict()
-        client = MCPClient(mcp_server.mcp_url, auth=auth_dict)
-        await client.initialize()
-
-        # Cache the client
-        mcp_clients[cache_key] = client
-        print(
-            f"MCP client initialized for '{profile_id}:{mcp_server.name}' at {mcp_server.mcp_url}"
-        )
-
-        return client
-
-
-async def get_or_create_mcp_client(profile_selection: str) -> MCPClient | None:
-    """
-    Get or create MCP client for the selected profile.
-
-    Args:
-        profile_selection: Either "profile_id" or "profile_id:mcp_name" format
-
-    Returns:
-        MCPClient instance or None if not found
-    """
-    if ":" in profile_selection:
-        profile_id, mcp_name = profile_selection.split(":", 1)
-        return await get_mcp_client_for_server(profile_id, mcp_name)
-    else:
-        clients = await get_mcp_clients_for_profile(profile_selection)
-        return clients[0][1] if clients else None
 
 
 def get_mcp_clients() -> dict[str, MCPClient]:

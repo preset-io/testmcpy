@@ -17,6 +17,8 @@ from typing import Any
 
 import yaml
 
+from testmcpy.mcp_config import get_mcp_config_path
+
 logger = logging.getLogger(__name__)
 
 # Config keys that hold credentials — values should be ${ENV_VAR}
@@ -221,7 +223,7 @@ class MCPProfileConfig:
         """
         Find MCP services configuration file.
 
-        Looks for .mcp_services.yaml in the current working directory.
+        Looks for .mcp_services.yaml using the shared fallback and ancestor lookup.
         """
         if config_path:
             path = Path(config_path)
@@ -229,34 +231,8 @@ class MCPProfileConfig:
                 return path
             return None
 
-        # Prefer the writable `.testmcpy/.mcp_services.yaml` fallback when
-        # it exists. Without this, a save on a read-only mount writes to
-        # the fallback but `_find_config_file` (used by the
-        # ``/profiles`` list endpoint via reload_profile_config() AND by
-        # runtime ``load_profile()`` test execution) keeps reading the
-        # stale read-only primary — so saved MCP edits don't appear in
-        # the list and aren't used at runtime even though the 500 is
-        # gone. SC-108367 review finding #1.
-        try:
-            from testmcpy.server.helpers.mcp_config import (
-                get_mcp_config_path as _resolved_path,
-            )
-
-            resolved = _resolved_path()
-            if resolved.exists():
-                return resolved
-        except Exception:
-            # Server helper isn't importable in some standalone contexts
-            # (CLI without fastapi installed). Fall through to the CWD
-            # check so non-server callers keep working.
-            pass
-
-        # Check current directory only (same as llm_profiles)
-        config_file = Path.cwd() / ".mcp_services.yaml"
-        if config_file.exists():
-            return config_file
-
-        return None
+        resolved = get_mcp_config_path()
+        return resolved if resolved.exists() else None
 
     def _substitute_env_vars(self, value: Any) -> Any:
         """

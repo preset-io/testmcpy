@@ -110,7 +110,7 @@ def agent_run(
     # Resolve MCP profile
     effective_profile = profile
     if not effective_profile and not mcp_url:
-        from testmcpy.server.helpers.mcp_config import load_mcp_yaml
+        from testmcpy.mcp_config import load_mcp_yaml
 
         mcp_config = load_mcp_yaml()
         effective_profile = mcp_config.get("default")
