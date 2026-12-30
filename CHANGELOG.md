@@ -17,6 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.24] - 2026-12-29
+
+This entry covers all changes since 0.11.22. The v0.11.23 tag was created,
+but testmcpy 0.11.23 was never published to PyPI.
+
+### Fixed
+- The release workflow now checks the exact OAuth probe wheel against Python
+  3.12, so a newer runner Python no longer rejects a compatible release.
+
 ### Added
 - Direct tool-contract tests: a test with a `tool_call` block (exact tool name,
   arguments, timeout) and declarative `expect` assertions (`exists`, `type`,
@@ -76,21 +85,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fastmcp>=2.12.3`). fastmcp 4.x stays out of range: it needs `mcp>=2`, which
   `openai-agents` 0.17.x (the `server`/`sdk`/`all` extras) and testmcpy's own
   `mcp<2` bound do not accept, and 4.2+ drops Python 3.10.
-- The encrypted OAuth cache implements fastmcp 3.4.18's stored-token contract:
-  saved logins still reload after a restart, and each token records the token
-  endpoint and client that issued it, so the fastmcp refresh check applies to
-  testmcpy's persistent storage too. Tokens saved by earlier versions still
-  load, but carry no issuer record, so they are not refreshed: once such an
-  access token expires, log in again.
+- Interactive OAuth and SDK clients now share encrypted JSON snapshots in
+  `.testmcpy/oauth-cache-v2/` instead of DiskCache (#179). **Sign in again once
+  per MCP endpoint after upgrading.** testmcpy ignores the old
+  `.testmcpy/oauth-cache/` and leaves it untouched. It may still contain
+  credentials; do not copy it into v2. Keep the workspace private because the
+  encryption key is stored alongside the snapshots. New sessions retain the
+  issuing endpoint and client for fastmcp's refresh checks.
 
 ### Dependencies
-- `py-key-value-aio[disk]>=0.4.4,<0.5.0` and `cryptography>=44.0.1` are now direct
-  dependencies. The OAuth cache imports both. fastmcp 2.x installed the `disk`
-  extra and fastmcp 3.x does not; `cryptography` still arrives through authlib
-  but is declared because testmcpy imports it. `diskcache` (via the `disk`
-  extra) is still installed, as before; GHSA-w8v5-vhqr-4h9v (pickle deserialization for anyone who can write
-  the cache directory) has no fixed release, and the cache directory stays
-  `0700`.
+- The OAuth cache now depends directly on `py-key-value-aio>=0.4.4,<0.5.0`
+  (without the `disk` extra) and `cryptography>=44.0.1`. testmcpy no longer
+  requires `diskcache`; an in-place upgrade may leave an unused copy installed.
+
+### Changed
+- The phone navigation drawer restores focus when closed. Reports now fit
+  narrow screens and support keyboard navigation through results (#178).
+- Explorer makes tool selection, Debug navigation and code previews easier
+  to use on phones (#183).
+- Test Manager shows one pane at a time on small screens and guards against
+  losing unsaved drafts when switching views (#184).
 
 ## [0.11.22] - 2026-10-08
 

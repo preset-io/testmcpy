@@ -8,6 +8,8 @@ import Badge from '../components/Badge'
 import TestGenerationModal from '../components/TestGenerationModal'
 import SchemaCodeViewer from '../components/SchemaCodeViewer'
 import OptimizeDocsModal from '../components/OptimizeDocsModal'
+import './MCPExplorer.css'
+import ExplorerDialog from '../components/ExplorerDialog'
 import ToolDebugModal from '../components/ToolDebugModal'
 import { ToolCardSkeleton } from '../components/SkeletonLoader'
 import MCPProfileSelector from '../components/MCPProfileSelector'
@@ -80,6 +82,8 @@ function MCPExplorer({ selectedProfiles = [] }) {
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyPress = (e) => {
+      // Let the top dialog own Escape and all editing shortcuts.
+      if (e.target.closest?.('dialog') || e.ctrlKey || e.metaKey || e.altKey) return
       // Ignore if typing in an input
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
         if (e.key === 'Escape') {
@@ -649,7 +653,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
       loaded: 'Loading tools...',
     }
     return (
-      <div className="h-full flex flex-col">
+      <div className="explorer h-full flex flex-col">
         <div className="p-4 border-b border-border bg-surface-elevated">
           <h1 className="text-xl md:text-2xl font-semibold text-text-primary">Explorer</h1>
           <div className="flex items-center gap-2 mt-1">
@@ -667,7 +671,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
             </div>
           )}
         </div>
-        <div className="flex-1 overflow-auto p-4 bg-background-subtle">
+        <div className="explorer-content flex-1 overflow-auto p-4 bg-background-subtle">
           <div className="max-w-5xl mx-auto space-y-4">
             {Array.from({ length: 5 }).map((_, idx) => (
               <ToolCardSkeleton key={idx} />
@@ -680,14 +684,14 @@ function MCPExplorer({ selectedProfiles = [] }) {
 
   if (error && !activeProfile) {
     return (
-      <div className="h-full flex flex-col">
+      <div className="explorer h-full flex flex-col">
         <div className="p-4 border-b border-border bg-surface-elevated">
           <h1 className="text-xl md:text-2xl font-semibold text-text-primary">Explorer</h1>
           <p className="text-text-secondary mt-1 text-base">
             No MCP server connected
           </p>
         </div>
-        <div className="flex-1 overflow-auto p-4 bg-background-subtle">
+        <div className="explorer-content flex-1 overflow-auto p-4 bg-background-subtle">
           <div className="max-w-2xl mx-auto mt-8">
             <div className="bg-surface-elevated border border-border rounded-lg p-8 text-center">
               <Server size={48} className="text-text-tertiary mx-auto mb-4" />
@@ -732,14 +736,14 @@ function MCPExplorer({ selectedProfiles = [] }) {
 
   if (error) {
     return (
-      <div className="h-full flex flex-col">
+      <div className="explorer h-full flex flex-col">
         <div className="p-4 border-b border-border bg-surface-elevated">
           <h1 className="text-xl md:text-2xl font-semibold text-text-primary">Explorer</h1>
           <p className="text-text-secondary mt-1 text-base">
             Failed to load MCP data
           </p>
         </div>
-        <div className="flex-1 overflow-auto p-4 bg-background-subtle">
+        <div className="explorer-content flex-1 overflow-auto p-4 bg-background-subtle">
           <div className="max-w-2xl mx-auto">
             <div className="bg-error/10 border border-error/30 rounded-lg p-6 text-center">
               <AlertCircle size={48} className="text-error mx-auto mb-4" />
@@ -759,13 +763,13 @@ function MCPExplorer({ selectedProfiles = [] }) {
   }
 
   return (
-    <div className="h-full flex flex-col">
+    <div className="explorer h-full flex flex-col">
       <div className="p-4 border-b border-border bg-surface-elevated">
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-3">
           <div>
             <h1 className="text-xl md:text-2xl font-semibold text-text-primary">Explorer</h1>
             <p className="text-text-secondary mt-1 text-sm md:text-base">
-              Browse tools, resources, and prompts from your MCP service
+              <span className="hidden sm:inline">Browse tools, resources, and prompts from your MCP service</span>
               {batchMode && selectedTools.size > 0 && (
                 <Badge variant="primary" className="ml-2">
                   {selectedTools.size} selected
@@ -776,19 +780,19 @@ function MCPExplorer({ selectedProfiles = [] }) {
           <div className="flex flex-wrap gap-2">
             <button
               onClick={() => runSmokeTest()}
-              className="btn btn-primary text-sm flex items-center gap-2"
+              className="btn btn-primary text-sm flex items-center gap-2 max-sm:px-2"
               title="Run smoke tests on this MCP server"
               disabled={!activeProfile || runningSmokeTest}
             >
               {runningSmokeTest ? (
                 <>
                   <LoadingSpinner size={16} />
-                  <span className="hidden sm:inline">Running...</span>
+                  <span>Running...</span>
                 </>
               ) : (
                 <>
                   <TestTube2 size={16} />
-                  <span className="hidden sm:inline">Smoke Test</span>
+                  <span>Smoke Test</span>
                 </>
               )}
             </button>
@@ -797,7 +801,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
                 loadSmokeTestHistory()
                 setShowSmokeTestHistory(true)
               }}
-              className="btn btn-secondary text-sm flex items-center gap-2"
+              className="btn btn-secondary text-sm flex items-center gap-2 max-sm:px-2"
               title="View smoke test history"
             >
               <History size={16} />
@@ -810,7 +814,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
                   deselectAllTools()
                 }
               }}
-              className={`btn text-sm flex items-center gap-2 ${batchMode ? 'btn-primary' : 'btn-secondary'}`}
+              className={`btn text-sm flex items-center gap-2 max-sm:px-2 ${batchMode ? 'btn-primary' : 'btn-secondary'}`}
               title="Toggle batch selection mode"
             >
               {batchMode ? <CheckSquare size={16} /> : <Square size={16} />}
@@ -818,7 +822,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
             </button>
             <button
               onClick={() => setShowShortcuts(true)}
-              className="btn btn-secondary text-sm flex items-center gap-2"
+              className="btn btn-secondary text-sm flex items-center gap-2 max-sm:px-2"
               title="Show keyboard shortcuts (press ?)"
             >
               <HelpCircle size={16} />
@@ -831,12 +835,13 @@ function MCPExplorer({ selectedProfiles = [] }) {
         <div className="relative mt-3">
           <Search size={18} className="absolute left-3 top-1/2 transform -translate-y-1/2 text-text-tertiary" />
           <input
+            aria-label="Search tools, resources, and prompts"
             id="explorer-search"
             type="text"
             placeholder="Search tools, resources, and prompts... (press / to focus)"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="input pl-10 pr-4 w-full text-sm"
+            className={`input pl-10 w-full text-sm ${searchQuery ? 'pr-16' : 'pr-4'}`}
           />
           {searchQuery && (
             <button
@@ -951,7 +956,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
         </div>
         <div className="flex items-center justify-end mt-2">
           {batchMode && activeTab === 'tools' && (
-            <div className="flex gap-2 mb-2">
+            <div className="flex flex-wrap gap-2 mb-2">
               <button
                 onClick={selectAllTools}
                 className="btn btn-secondary text-xs px-3 py-1"
@@ -981,7 +986,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
       </div>
 
       {/* Content */}
-      <div className="flex-1 overflow-auto p-4 bg-background-subtle">
+      <div className="explorer-content flex-1 overflow-auto p-4 bg-background-subtle">
         {activeTab === 'tools' && (
           <>
             {filterTools().length === 0 && searchQuery && (
@@ -1007,7 +1012,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
                     <div
                       key={idx}
                       className="relative bg-gradient-to-br from-surface to-surface-elevated border border-border rounded-xl overflow-hidden hover:border-primary/50 hover:shadow-lg hover:shadow-primary/5 transition-all duration-300 cursor-pointer group"
-                      onClick={() => setExpandedToolModal(tool)}
+                      onClick={() => batchMode ? toggleToolSelection(tool.name) : setExpandedToolModal(tool)}
                     >
                       {/* Top accent bar */}
                       <div className={`h-1 w-full ${hasTests ? 'bg-gradient-to-r from-primary to-primary/50' : 'bg-gradient-to-r from-border to-transparent'}`} />
@@ -1017,8 +1022,15 @@ function MCPExplorer({ selectedProfiles = [] }) {
                         <div className="flex items-start justify-between mb-3">
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <h3 className="font-bold text-text-primary text-sm truncate group-hover:text-primary transition-colors" title={tool.name}>
-                                {tool.name}
+                              <h3 className="min-w-0 flex-1 text-sm font-bold">
+                                <button
+                                  className="tool-name block w-full text-left truncate group-hover:text-primary transition-colors"
+                                  title={tool.name}
+                                  aria-pressed={batchMode ? selectedTools.has(tool.name) : undefined}
+                                >
+                                  {batchMode && <span aria-hidden="true">{selectedTools.has(tool.name) ? '✓ ' : '○ '}</span>}
+                                  {tool.name}
+                                </button>
                               </h3>
                               {tool.gateway && (
                                 <span className="px-1 py-0.5 text-[9px] bg-amber-500/20 text-amber-400 rounded font-medium flex-shrink-0" title="Discovered via search_tools gateway — not directly exposed by MCP server">
@@ -1033,7 +1045,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
                                 e.stopPropagation()
                                 copyToClipboard(tool.name, `grid-${tool.name}`)
                               }}
-                              className="p-1.5 hover:bg-surface-hover rounded-lg opacity-0 group-hover:opacity-100 transition-all"
+                              className="p-1.5 hover:bg-surface-hover rounded-lg tool-actions opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all"
                               title="Copy name"
                             >
                               {copiedId === `grid-${tool.name}` ? (
@@ -1078,7 +1090,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
                         )}
 
                         {/* Stats row */}
-                        <div className="flex items-center justify-between pt-3 border-t border-border/50">
+                        <div className="flex flex-wrap gap-1 items-center justify-between pt-3 border-t border-border/50">
                           <div className="flex items-center gap-2">
                             {paramCount > 0 && (
                               <div className="flex items-center gap-1 text-[10px] text-text-tertiary">
@@ -1101,7 +1113,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
                           </div>
 
                           {/* Action buttons */}
-                          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-all">
+                          <div className="flex items-center gap-0.5 tool-actions opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all">
                             <button
                               onClick={(e) => {
                                 e.stopPropagation()
@@ -1147,17 +1159,19 @@ function MCPExplorer({ selectedProfiles = [] }) {
                 {filterTools().map((tool, idx) => (
                   <div key={idx} className="card-hover">
                     <div
-                      className="flex items-start justify-between cursor-pointer group"
+                      className="flex flex-col sm:flex-row sm:items-start justify-between cursor-pointer group"
                       onClick={() => !batchMode && toggleTool(tool.name)}
                     >
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
                       {batchMode && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation()
                             toggleToolSelection(tool.name)
                           }}
+                          aria-pressed={selectedTools.has(tool.name)}
+                          aria-label={`Select ${tool.name}`}
                           className="flex-shrink-0 p-1 hover:bg-surface-hover rounded"
                         >
                           {selectedTools.has(tool.name) ? (
@@ -1176,13 +1190,19 @@ function MCPExplorer({ selectedProfiles = [] }) {
                           )}
                         </div>
                       )}
-                      <h3 className="font-semibold text-lg text-text-primary">{tool.name}</h3>
+                      <h3 className="min-w-0 flex-1 basis-36 sm:basis-24 font-semibold text-base sm:text-lg text-text-primary">
+                        {batchMode ? tool.name : (
+                          <button className="text-left" aria-expanded={expandedTools.has(tool.name)}>
+                            {tool.name}
+                          </button>
+                        )}
+                      </h3>
                       <button
                         onClick={(e) => {
                           e.stopPropagation()
                           copyToClipboard(tool.name, `name-${tool.name}`)
                         }}
-                        className="p-1 hover:bg-surface-hover rounded transition-all opacity-0 group-hover:opacity-100"
+                        className="p-1 hover:bg-surface-hover rounded transition-all tool-actions opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                         title="Copy tool name"
                       >
                         {copiedId === `name-${tool.name}` ? (
@@ -1214,8 +1234,10 @@ function MCPExplorer({ selectedProfiles = [] }) {
                       e.stopPropagation()
                       copyToClipboard(JSON.stringify(tool, null, 2), tool.name)
                     }}
-                    className="p-2 hover:bg-surface-hover rounded-lg transition-all duration-200 flex-shrink-0 ml-3"
+                    aria-label="Copy tool definition"
+                    className="inline-flex self-start items-center gap-2 p-2 hover:bg-surface-hover rounded-lg transition-all duration-200 flex-shrink-0 sm:ml-3"
                   >
+                    <span className="sm:hidden text-xs">Copy definition</span>
                     {copiedId === tool.name ? (
                       <Check size={18} className="text-success" />
                     ) : (
@@ -1225,7 +1247,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
                 </div>
 
                 {expandedTools.has(tool.name) && (
-                  <div className="mt-5 ml-8 pt-5 border-t border-border space-y-5 animate-fade-in">
+                  <div className="mt-5 md:ml-8 pt-5 border-t border-border space-y-5 animate-fade-in">
                     {/* Actions */}
                     <div className="flex flex-wrap gap-2">
                       <button
@@ -1284,7 +1306,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
 
                         return (
                           <div className="bg-surface-elevated border border-border rounded-lg p-4">
-                            <div className="flex items-center justify-between mb-3">
+                            <div className="flex items-center justify-between mb-3 flex-wrap gap-y-2">
                               <div className="flex items-center gap-2">
                                 <TestTube2 size={16} className="text-primary" />
                                 <h4 className="text-sm font-semibold text-text-secondary">
@@ -1318,7 +1340,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
                             </div>
 
                             {lastRun && (
-                              <div className="flex items-center gap-4 text-xs">
+                              <div className="flex items-center gap-4 text-xs flex-wrap gap-y-2">
                                 <div className="flex items-center gap-1.5">
                                   <Clock size={12} className="text-text-tertiary" />
                                   <span className="text-text-secondary">
@@ -1369,7 +1391,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
 
                     {/* Request Schema */}
                     <div>
-                      <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center justify-between mb-3 flex-wrap gap-y-2">
                         <h4 className="text-sm font-semibold text-text-secondary">
                           Request Schema
                         </h4>
@@ -1423,7 +1445,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
                     {/* Response Schema */}
                     {tool.output_schema && (
                       <div>
-                        <div className="flex items-center justify-between mb-3">
+                        <div className="flex items-center justify-between mb-3 flex-wrap gap-y-2">
                           <h4 className="text-sm font-semibold text-text-secondary">
                             Response Schema
                           </h4>
@@ -1470,8 +1492,8 @@ function MCPExplorer({ selectedProfiles = [] }) {
                     {/* IDE-like Code Viewer for Export */}
                     {(tool.input_schema || tool.output_schema) && showCodeViewer.has(tool.name) && (
                       <div className="animate-fade-in">
-                        <div className="flex items-center justify-between mb-3">
-                          <div className="flex items-center gap-2">
+                        <div className="flex items-center justify-between mb-3 flex-wrap gap-y-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <h4 className="text-sm font-semibold text-text-secondary">
                               Code Export
                             </h4>
@@ -1778,6 +1800,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
       {/* Tool Debug Modal */}
       {selectedToolForDebug && (
         <ToolDebugModal
+          backLabel={expandedToolModal ? 'Back to tool details' : 'Back to tools'}
           tool={selectedToolForDebug}
           profile={activeProfile}
           onClose={() => setSelectedToolForDebug(null)}
@@ -1786,12 +1809,13 @@ function MCPExplorer({ selectedProfiles = [] }) {
 
       {/* Expanded Tool Modal (Grid View) */}
       {expandedToolModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-0 md:p-4" onClick={() => setExpandedToolModal(null)}>
-          <div className="bg-surface border border-border rounded-none md:rounded-xl shadow-strong md:max-w-3xl w-full h-full md:h-auto max-h-full md:max-h-[90vh] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <ExplorerDialog label="Tool details" dismissOutside onClose={() => setExpandedToolModal(null)}>
+          <div className="bg-surface border border-border rounded-none md:rounded-xl shadow-strong flex flex-col md:max-w-3xl w-full h-full md:h-auto max-h-full md:max-h-[90dvh] overflow-hidden">
             {/* Header */}
-            <div className="p-4 border-b border-border bg-surface-elevated flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <h2 className="text-xl font-bold">{expandedToolModal.name}</h2>
+            <div className="px-4 py-2 md:py-4 border-b border-border bg-surface-elevated flex items-center justify-between">
+              <div className="flex min-w-0 items-center gap-3">
+                <h2 className="hidden md:block min-w-0 max-h-[25dvh] overflow-y-auto text-xl font-bold">{expandedToolModal.name}</h2>
+                <span className="md:hidden font-semibold">Tool details</span>
                 <button
                   onClick={() => copyToClipboard(expandedToolModal.name, `modal-${expandedToolModal.name}`)}
                   className="p-1.5 hover:bg-surface-hover rounded-lg transition-all"
@@ -1819,14 +1843,16 @@ function MCPExplorer({ selectedProfiles = [] }) {
               </div>
               <button
                 onClick={() => setExpandedToolModal(null)}
-                className="text-text-tertiary hover:text-text-primary transition-colors"
+                aria-label="Back to tools"
+                className="shrink-0 text-text-tertiary hover:text-text-primary transition-colors"
               >
                 <span className="text-2xl leading-none">&times;</span>
               </button>
             </div>
 
             {/* Content */}
-            <div className="p-6 overflow-y-auto max-h-[calc(90vh-80px)] space-y-6">
+            <div className="p-4 md:p-6 overflow-y-auto overscroll-contain space-y-6">
+              <h2 className="md:hidden text-base font-bold">{expandedToolModal.name}</h2>
               {/* Actions */}
               <div className="flex flex-wrap gap-2">
                 <button
@@ -1862,10 +1888,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
                   <span>Try in Chat</span>
                 </button>
                 <button
-                  onClick={() => {
-                    setSelectedToolForDebug(expandedToolModal)
-                    setExpandedToolModal(null)
-                  }}
+                  onClick={() => setSelectedToolForDebug(expandedToolModal)}
                   className="btn btn-secondary text-sm"
                   title="Debug this tool with trace visualization"
                 >
@@ -1885,7 +1908,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
 
                   return (
                     <div className="bg-surface-elevated border border-border rounded-lg p-4">
-                      <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center justify-between mb-3 flex-wrap gap-y-2">
                         <div className="flex items-center gap-2">
                           <TestTube2 size={16} className="text-primary" />
                           <h4 className="text-sm font-semibold text-text-secondary">
@@ -1916,7 +1939,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
                       </div>
 
                       {lastRun && (
-                        <div className="flex items-center gap-4 text-xs">
+                        <div className="flex items-center gap-4 text-xs flex-wrap gap-y-2">
                           <div className="flex items-center gap-1.5">
                             <Clock size={12} className="text-text-tertiary" />
                             <span className="text-text-secondary">
@@ -1965,7 +1988,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
 
               {/* Request Schema */}
               <div>
-                <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center justify-between mb-3 flex-wrap gap-y-2">
                   <h4 className="text-sm font-semibold text-text-secondary">
                     Request Schema
                   </h4>
@@ -2019,7 +2042,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
               {/* Response Schema */}
               {expandedToolModal.output_schema && (
                 <div>
-                  <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center justify-between mb-3 flex-wrap gap-y-2">
                     <h4 className="text-sm font-semibold text-text-secondary">
                       Response Schema
                     </h4>
@@ -2066,8 +2089,8 @@ function MCPExplorer({ selectedProfiles = [] }) {
               {/* IDE-like Code Viewer for Export */}
               {(expandedToolModal.input_schema || expandedToolModal.output_schema) && showCodeViewer.has(expandedToolModal.name) && (
                 <div className="animate-fade-in">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-center justify-between mb-3 flex-wrap gap-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <h4 className="text-sm font-semibold text-text-secondary">
                         Code Export
                       </h4>
@@ -2114,7 +2137,7 @@ function MCPExplorer({ selectedProfiles = [] }) {
               )}
             </div>
           </div>
-        </div>
+        </ExplorerDialog>
       )}
 
       {/* Keyboard Shortcuts Modal */}

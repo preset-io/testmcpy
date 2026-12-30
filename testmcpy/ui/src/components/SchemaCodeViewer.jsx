@@ -4,6 +4,8 @@ import { Copy, Check } from 'lucide-react'
 import { FORMATS } from '../utils/formatConverters'
 import { useEditorTheme } from '../hooks/useEditorTheme'
 
+const COMPACT_VIEW = '(max-width: 767px), (pointer: coarse)'
+
 /**
  * IDE-like code viewer with syntax highlighting and multi-format export
  * Displays JSON Schema parameters in various developer-friendly formats
@@ -15,16 +17,28 @@ function SchemaCodeViewer({ schema, toolName = 'tool', profile = null }) {
   const [copied, setCopied] = useState(false)
   const [useActualValues, setUseActualValues] = useState(false)
 
+  // Native text scrolling avoids a nested editor on narrow or touch screens.
+  const [compact, setCompact] = useState(() => window.matchMedia?.(COMPACT_VIEW).matches)
+  useEffect(() => {
+    const media = window.matchMedia?.(COMPACT_VIEW)
+    const update = () => setCompact(media.matches)
+    media?.addEventListener('change', update)
+    return () => media?.removeEventListener('change', update)
+  }, [])
+
   // Update code when format, schema, useActualValues, or profile changes
   useEffect(() => {
+    // A late response must not restore actual values after opting out.
+    let active = true
     const format = FORMATS.find(f => f.id === selectedFormat)
     if (format && schema) {
-      // If format requires backend, fetch from API
-      if (format.useBackend) {
-        fetchCodeFromBackend(format.id, schema, toolName, false, profile)
-      } else if (selectedFormat === 'curl' && (useActualValues || profile)) {
-        // For curl with actual values or when profile is available, use backend
-        fetchCodeFromBackend('curl', schema, toolName, true, profile)
+      // Only an explicit opt-in may resolve credentials from config or a profile.
+      const includeValues = selectedFormat === 'curl' && useActualValues
+      if (format.useBackend || includeValues) {
+        fetchCodeFromBackend(format.id, schema, toolName, includeValues, includeValues ? profile : null)
+          .then(value => {
+            if (active) setCode(value)
+          })
       } else {
         // Use frontend converter
         try {
@@ -36,6 +50,7 @@ function SchemaCodeViewer({ schema, toolName = 'tool', profile = null }) {
         }
       }
     }
+    return () => { active = false }
   }, [selectedFormat, schema, toolName, useActualValues, profile])
 
   const fetchCodeFromBackend = async (formatId, schema, toolName, withActualValues = false, profileId = null) => {
@@ -43,7 +58,7 @@ function SchemaCodeViewer({ schema, toolName = 'tool', profile = null }) {
       setCode('// Loading...')
 
       // Get config for actual values if needed (only for curl when user requests it)
-      let mcpUrl = null
+      let mcpUrl = withActualValues ? null : '${MCP_URL}'
       let authToken = null
 
       if (withActualValues && formatId === 'curl') {
@@ -75,10 +90,10 @@ function SchemaCodeViewer({ schema, toolName = 'tool', profile = null }) {
       }
 
       const result = await response.json()
-      setCode(result.code)
+      return result.code
     } catch (error) {
       console.error(`Error fetching ${formatId} from backend:`, error)
-      setCode(`// Error generating ${formatId}: ${error.message}`)
+      return `// Error generating ${formatId}: ${error.message}`
     }
   }
 
@@ -97,14 +112,17 @@ function SchemaCodeViewer({ schema, toolName = 'tool', profile = null }) {
   return (
     <div className="border border-border rounded-lg overflow-hidden bg-surface-elevated">
       {/* Format selector and copy button */}
-      <div className="flex items-center justify-between border-b border-border bg-surface px-3 py-2">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap gap-2 items-center justify-between border-b border-border bg-surface px-3 py-2">
+        <div className="flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 text-xs font-medium text-text-secondary">
             <span>Format:</span>
             <select
               value={selectedFormat}
-              onChange={(e) => setSelectedFormat(e.target.value)}
-              className="px-3 py-1.5 text-xs font-medium rounded border border-border bg-surface-elevated text-text-primary hover:border-primary focus:border-primary focus:ring-2 focus:ring-primary focus:ring-offset-0 focus:outline-none cursor-pointer transition-all duration-200"
+              onChange={(e) => {
+                setUseActualValues(false)
+                setSelectedFormat(e.target.value)
+              }}
+              className="min-w-0 px-3 py-1.5 text-xs font-medium rounded border border-border bg-surface-elevated text-text-primary hover:border-primary focus:border-primary focus:ring-2 focus:ring-primary focus:ring-offset-0 focus:outline-none cursor-pointer transition-all duration-200"
             >
               {FORMATS.map(format => (
                 <option key={format.id} value={format.id}>
@@ -114,7 +132,7 @@ function SchemaCodeViewer({ schema, toolName = 'tool', profile = null }) {
             </select>
           </label>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {selectedFormat === 'curl' && (
             <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer hover:text-text-primary transition-colors">
               <input
@@ -146,8 +164,9 @@ function SchemaCodeViewer({ schema, toolName = 'tool', profile = null }) {
         </div>
       </div>
 
-      {/* Monaco Editor */}
-      <div className="relative" style={{ height: '300px' }}>
+      {compact ? (
+        <pre tabIndex={0} aria-label="Schema code" className="max-h-72 overflow-auto p-3 text-sm">{code}</pre>
+      ) : (
         <Editor
           height="300px"
           language={currentFormat?.language || 'json'}
@@ -185,7 +204,7 @@ function SchemaCodeViewer({ schema, toolName = 'tool', profile = null }) {
             </div>
           }
         />
-      </div>
+      )}
 
       {/* Format info */}
       <div className="px-3 py-2 border-t border-border bg-surface text-xs text-text-tertiary">

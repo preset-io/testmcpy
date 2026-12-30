@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Plus, Trash2, Play, Wrench, MessageSquare, AlertTriangle, ShieldAlert,
   CheckCircle, XCircle, MinusCircle, Info,
@@ -82,7 +82,7 @@ function ValueInput({ row, disabled, onChange, error }) {
     )
   }
   return (
-    <div className="flex items-center gap-1 flex-1 min-w-0">
+    <div className="contract-value flex items-center gap-1 flex-1 min-w-0">
       <select aria-label="Value type" className={base} value={row.valueKind} disabled={disabled}
         onChange={(e) => {
           const kind = e.target.value
@@ -110,7 +110,7 @@ function ValueInput({ row, disabled, onChange, error }) {
 
 function ContractCard({
   form, errors, editable, tools, result, resultStale, commentLoss, removable,
-  onChange, onRemove, onRun, runDisabledReason, onAcceptCommentLoss, onRevert,
+  onChange, onRemove, onRun, runDisabledReason, confirmAction, onAcceptCommentLoss, onRevert,
 }) {
   const checks = result?.contract?.checks || []
   const checkById = Object.fromEntries(checks.map((c) => [c.id, c]))
@@ -188,7 +188,15 @@ function ContractCard({
         needsOptIn ? 'text-error font-medium ring-1 ring-error/40 p-1.5' : form.allowDestructive ? 'text-warning' : 'text-text-secondary'
       }`}>
         <input type="checkbox" checked={form.allowDestructive} disabled={dis}
-          onChange={(e) => update({ allowDestructive: e.target.checked })} />
+          onChange={async (e) => {
+            const allowDestructive = e.target.checked
+            if (allowDestructive && confirmAction && !(await confirmAction({
+              title: 'Allow destructive calls?',
+              message: `After saving, running “${form.name}” may modify or delete data via ${form.tool}.`,
+              confirmLabel: 'Allow',
+            }))) return
+            update({ allowDestructive })
+          }} />
         <span>
           Allow calling a tool annotated destructive (off by default; such a tool is otherwise BLOCKED and never called)
         </span>
@@ -236,7 +244,12 @@ function ContractCard({
                   {editable && (
                     <button type="button" className="p-1 rounded hover:bg-error/20 text-error"
                       aria-label={`Remove check ${i + 1}`}
-                      onClick={() => update({ expect: form.expect.filter((_, j) => j !== i) })}>
+                      onClick={async () => {
+                        if (confirmAction && !(await confirmAction({
+                          title: 'Remove check?', message: `Remove check ${i + 1} from “${form.name}”?`, confirmLabel: 'Remove',
+                        }))) return
+                        update({ expect: form.expect.filter((_, j) => j !== i) })
+                      }}>
                       <Trash2 size={12} />
                     </button>
                   )}
@@ -337,7 +350,7 @@ export default function ToolContractEditor({
   const errorsByKey = Object.fromEntries(entries.map((e) => [e.key, validateContract(e.form, allNames(e.key))]))
   const blocking = entries.some((e) => hasErrors(errorsByKey[e.key])) || Object.keys(commentLoss).length > 0
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onValidityChange?.(!blocking)
   }, [blocking, onValidityChange])
 
@@ -419,7 +432,7 @@ export default function ToolContractEditor({
   const resultByName = Object.fromEntries((results || []).map((r) => [r.test_name, r]))
 
   return (
-    <div className="h-full overflow-auto p-4 space-y-4" data-testid="tool-contract-editor">
+    <div className="contract-editor h-full overflow-auto p-4 space-y-4" data-testid="tool-contract-editor">
       <datalist id="tool-contract-tool-names">
         {(tools || []).map((t) => <option key={t.name} value={t.name} />)}
       </datalist>
@@ -465,11 +478,12 @@ export default function ToolContractEditor({
             errors={errorsByKey[entry.key]}
             editable={editable}
             tools={tools}
-            removable={entry.index !== ROOT}
+            removable={entry.index !== ROOT && (entry.index === null || !blocking)}
             result={saved ? resultByName[saved] : null}
             resultStale={resultStale}
             commentLoss={commentLoss[entry.key]?.lost}
             onChange={(form) => handleChange(entry, form)}
+            confirmAction={confirmAction}
             onRemove={() => remove(entry)}
             onRun={() => onRunTest(saved)}
             runDisabledReason={entry.index === null ? 'Save the file before running a new test' : runDisabledReason}

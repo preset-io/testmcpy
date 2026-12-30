@@ -1,0 +1,49 @@
+.explorer {
+  overflow-wrap: anywhere;
+}
+
+.explorer .react-json-view {
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
+
+.explorer .tab {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.explorer button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+@media (max-width: 767px), (max-height: 540px) {
+  /* One scroll surface: the toolbar must not crowd out the tool list. */
+  .explorer {
+    overflow-y: auto;
+    display: block;
+  }
+
+  .explorer .explorer-content {
+    overflow: visible;
+  }
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .explorer :is(button, select, .input, .boolean-field) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .explorer :is(input, textarea, select) {
+    font-size: 16px;
+  }
+
+  .explorer .tool-actions {
+    opacity: 1;
+  }
+
+  .explorer .tool-name {
+    white-space: normal;
+  }
+}

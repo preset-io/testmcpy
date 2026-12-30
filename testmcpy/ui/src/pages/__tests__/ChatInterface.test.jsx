@@ -17,6 +17,7 @@ vi.mock('react-markdown', () => ({ default: ({ children }) => children }))
 vi.mock('remark-gfm', () => ({ default: () => null }))
 vi.mock('../../hooks/useKeyboardShortcuts', () => ({
   useKeyboardShortcuts: () => {},
+  useFocusTrap: () => {},
   useAnnounce: () => vi.fn(),
 }))
 vi.mock('../../hooks/useEditorTheme', () => ({

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { BrowserRouter as Router, Routes, Route, NavLink, Navigate, useNavigate, useLocation } from 'react-router-dom'
+import { Routes, Route, NavLink, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import {
   Package,
   MessageSquare,
@@ -775,15 +775,13 @@ function AppContent() {
 
 function App() {
   return (
-    <Router>
-      <ThemeProvider>
-        <NotificationProvider>
-          <TestRunProvider>
-            <AppContent />
-          </TestRunProvider>
-        </NotificationProvider>
-      </ThemeProvider>
-    </Router>
+    <ThemeProvider>
+      <NotificationProvider>
+        <TestRunProvider>
+          <AppContent />
+        </TestRunProvider>
+      </NotificationProvider>
+    </ThemeProvider>
   )
 }
 

@@ -24,11 +24,11 @@ function TestResultPanel({ result, initialExpanded = false }) {
   return (
     <div className="border border-border rounded-lg overflow-hidden">
       {/* Header (always visible) */}
-      <div
-        className="p-3 flex items-center justify-between cursor-pointer hover:bg-surface-hover transition-colors"
+      <button type="button" aria-expanded={expanded}
+        className="w-full text-left min-h-[44px] p-3 flex flex-wrap items-center justify-between cursor-pointer hover:bg-surface-hover transition-colors"
         onClick={() => setExpanded(!expanded)}
       >
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap min-w-0 items-center gap-3">
           {result.passed ? (
             <CheckCircle size={18} className="text-success flex-shrink-0" />
           ) : special ? (
@@ -37,6 +37,7 @@ function TestResultPanel({ result, initialExpanded = false }) {
             <XCircle size={18} className="text-error flex-shrink-0" />
           )}
           <span className="font-medium text-sm text-text-primary">{result.test_name}</span>
+          {!special && <span className="text-xs font-semibold">{status}</span>}
           {special && (
             <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${special.badge}`}>
               {status}
@@ -61,7 +62,7 @@ function TestResultPanel({ result, initialExpanded = false }) {
             <ChevronRight size={16} className="text-text-secondary" />
           )}
         </div>
-      </div>
+      </button>
 
       {/* Details (collapsible) */}
       {expanded && (
