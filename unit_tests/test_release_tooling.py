@@ -1502,3 +1502,20 @@ def test_publish_sh_skip_tests_skips_lint_and_pytest(tmp_path: Path) -> None:
     assert not any("-m pytest" in c or "-m ruff" in c for c in calls)
     result, calls = _run_publish_sh(tmp_path / "again", "--dry-run")
     assert any("-m pytest" in c for c in calls)
+
+
+def test_assistant_rollout_documents_client_before_server():
+    """Keep the compatibility gate explicit in the release operator checklist."""
+    guide = (REPO_ROOT / "RELEASING.md").read_text()
+    section = guide.split("## Assistant completion rollout\n", 1)[1].split("\n## ", 1)[0]
+    gates = (
+        "1. **Release and verify the client.**",
+        "2. **Upgrade chat and eval users.**",
+        "3. **Enable stricter server limits last.**",
+    )
+    positions = [section.index(gate) for gate in gates]
+    assert positions == sorted(positions)
+    assert "current prompt only" in section
+    assert "conversation ID" in section
+    assert "model override" in section
+    assert "Keep stricter limits disabled" in section
