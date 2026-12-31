@@ -40,6 +40,28 @@ must be on `main`.
 Pushing a tag is the only trigger. Creating a GitHub Release, running the
 workflow by hand, or pushing a branch does nothing.
 
+## Assistant completion rollout
+
+The current-prompt-only assistant change requires a client-first rollout.
+A proposed version in `pyproject.toml` or `CHANGELOG.md` is not evidence that
+it is published or installed. Keep the PR summary aligned with the proposed
+version and check PyPI again at release time.
+
+1. **Release and verify the client.** Merge the client change to `main`, then
+   follow the release procedure below. Install the exact published version in
+   a clean environment, run `pip check`, and verify its installed version.
+   Check assistant completion requests against a local stub: current prompt only,
+   preserving the conversation ID and model override, including a conversation
+   with more than ten prior messages. Do not call a real model for this check.
+2. **Upgrade chat and eval users.** Update both interactive chat installations
+   and automated evaluation environments to the verified release. Record their
+   installed versions and repeat the stub-backed completion check for each
+   consumer before treating the upgrade as complete.
+3. **Enable stricter server limits last.** Only enable the stricter message-count
+   and aggregate-content limits after both consumer groups have been verified.
+   Keep stricter limits disabled if publication, installation, or consumer
+   verification is incomplete; a passing source-tree test is not release proof.
+
 ## Account and repository setup
 
 These are account/repository settings, not code. All of them are in place; the

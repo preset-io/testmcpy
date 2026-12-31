@@ -349,7 +349,7 @@ async def test_anthropic_separates_system_from_replayed_dialogue():
     ]
 
 
-def test_assistant_payload_preserves_history_and_system_message():
+def test_assistant_payload_sends_only_current_prompt():
     provider = AssistantProvider(
         model="gpt-test",
         workspace_hash="workspace",
@@ -364,9 +364,6 @@ def test_assistant_payload_preserves_history_and_system_message():
     assert payload == {
         "conversation_id": "conversation-123",
         "messages": [
-            {"role": "system", "content": "Answer concisely."},
-            {"role": "user", "content": "My project is Atlas."},
-            {"role": "assistant", "content": "Understood."},
             {"role": "user", "content": "What is my project?"},
         ],
         "model_override": "gpt-test",
@@ -409,3 +406,29 @@ async def test_gemini_maps_system_instruction_separately_from_dialogue():
         {"role": "user", "parts": [{"text": "What is my project?"}]},
     ]
     assert all(item["role"] != "system" for item in request_json["contents"])
+
+
+@pytest.mark.parametrize("turns", [0, 5, 6, 20])
+def test_assistant_payload_does_not_replay_oversized_history(turns):
+    provider = AssistantProvider(
+        model="default",
+        workspace_hash="workspace",
+        domain="example.test",
+        conversations_path="/conversations",
+        completions_path="/completions",
+    )
+    provider._conversation_id = "conversation-test"
+    history = [{"role": "system", "content": "Instruction"}] + [
+        {"role": role, "content": "x" * 20000}
+        for _ in range(turns)
+        for role in ("user", "assistant")
+    ]
+    original = [dict(message) for message in history]
+
+    payload = provider._build_completions_payload("Current prompt", history)
+
+    assert payload == {
+        "conversation_id": "conversation-test",
+        "messages": [{"role": "user", "content": "Current prompt"}],
+    }
+    assert history == original

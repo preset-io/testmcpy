@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.27] - 2026-12-30
+
+### Fixed
+
+- Send only the current user prompt from the assistant provider's completion
+  payload. Conversation-backed endpoints consume the last message; replaying
+  client history could exceed ten-message or aggregate-content request limits.
+  Other providers retain history replay. Stateless assistant subclasses that
+  need full history can override `_build_completions_payload`.
+
 ## [0.11.26] - 2026-12-30
 
 This entry covers changes since 0.11.24. The v0.11.25 tag was created,

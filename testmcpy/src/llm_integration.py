@@ -3901,14 +3901,13 @@ class AssistantProvider(LLMProvider):
         """Body for the streaming POST.
 
         Default: ``{conversation_id, messages, model_override?}``.
+        The conversation endpoint owns history and consumes only the new user
+        message. Replaying client history can exceed its request input limits.
+        Stateless backends requiring history should override this hook.
         """
-        system_prompt, api_messages = _prepare_chat_messages(messages, prompt)
-        if system_prompt:
-            api_messages.insert(0, {"role": "system", "content": system_prompt})
-
         payload: dict[str, Any] = {
             "conversation_id": self._conversation_id,
-            "messages": api_messages,
+            "messages": [{"role": "user", "content": prompt}],
         }
         if self.model_override or (self.model and self.model != "default"):
             payload["model_override"] = self.model_override or self.model
